@@ -7,15 +7,143 @@
     <title>Reporta</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" type="image/png" href="/icones/reporta-192.png">
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    >
     <link rel="stylesheet" href="/estilos.css">
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      crossorigin=""
+      defer
+    ></script>
+    <script src="/bd.js"></script>
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <main class="apresentacao">
-      <img src="/icones/reporta-192.png" alt="" width="72" height="72">
-      <h1>Reporta</h1>
-      <p>Comunicação de ocorrências na via pública.</p>
-      <p id="estado-app" class="estado-app" role="status">A preparar a aplicação…</p>
+    <header class="cabecalho">
+      <div class="cabecalho-marca">
+        <img src="/icones/reporta-192.png" alt="" width="40" height="40">
+        <div>
+          <h1>Reporta</h1>
+          <p class="subtitulo">Ocorrências na via pública</p>
+        </div>
+      </div>
+      <div class="cabecalho-estado">
+        <span id="indicador-rede" class="distintivo-rede" role="status">A verificar rede…</span>
+        <button type="button" id="botao-sincronizar" class="botao-secundario">
+          Sincronizar
+        </button>
+      </div>
+    </header>
+
+    <main class="conteudo">
+      <p id="estado-app" class="estado-app" role="status" aria-live="polite">
+        A preparar a aplicação…
+      </p>
+
+      <section class="cartao" aria-labelledby="titulo-formulario">
+        <h2 id="titulo-formulario">Nova comunicação</h2>
+
+        <form id="form-ocorrencia" novalidate>
+          <div class="campo">
+            <label for="campo-categoria">Categoria</label>
+            <select id="campo-categoria" name="categoria" required></select>
+          </div>
+
+          <div class="campo">
+            <label for="campo-descricao">
+              Descrição <span class="ajuda-inline">(10 a 500 caracteres)</span>
+            </label>
+            <textarea
+              id="campo-descricao"
+              name="descricao"
+              rows="3"
+              minlength="10"
+              maxlength="500"
+              placeholder="Descreva o problema e referências próximas…"
+              required
+            ></textarea>
+            <div class="contador-caracteres" id="contador-descricao">0 / 500</div>
+          </div>
+
+          <div class="campo">
+            <label for="campo-fotografia">Fotografia (opcional, máx. 300 KB)</label>
+            <input
+              type="file"
+              id="campo-fotografia"
+              accept="image/*"
+              capture="environment"
+            >
+            <div id="previsualizacao-foto" class="previsualizacao-foto" hidden>
+              <img id="img-previsualizacao" alt="Pré-visualização da fotografia reduzida">
+              <div class="previsualizacao-info">
+                <span id="info-tamanho-foto"></span>
+                <button type="button" id="botao-remover-foto" class="botao-texto">
+                  Remover fotografia
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <fieldset class="campo-grupo">
+            <legend>Localização</legend>
+            <div class="linha-gps">
+              <button type="button" id="botao-gps" class="botao-secundario">
+                Obter localização GPS
+              </button>
+              <span id="info-precisao" class="info-precisao">A aguardar GPS…</span>
+            </div>
+
+            <div id="aviso-precisao" class="aviso-precisao" role="alert" hidden></div>
+
+            <div class="coordenadas-manuais">
+              <label>
+                Latitude
+                <input type="number" id="campo-lat" step="0.000001" min="-90" max="90" required>
+              </label>
+              <label>
+                Longitude
+                <input type="number" id="campo-lng" step="0.000001" min="-180" max="180" required>
+              </label>
+            </div>
+
+            <div id="contentor-mapa" class="contentor-mapa">
+              <div id="mapa" class="mapa" aria-label="Mapa para ajustar a localização"></div>
+              <p id="aviso-mapa" class="aviso-mapa" hidden>
+                Sem ligação à rede: o mapa não está disponível, mas pode submeter com as coordenadas acima.
+              </p>
+            </div>
+          </fieldset>
+
+          <p id="erro-formulario" class="erro-formulario" role="alert" hidden></p>
+
+          <button type="submit" id="botao-submeter" class="botao-principal">
+            Comunicar ocorrência
+          </button>
+        </form>
+
+        <section id="secao-candidatas" class="candidatas" hidden aria-labelledby="titulo-candidatas">
+          <h3 id="titulo-candidatas">Já existe um problema semelhante aqui perto?</h3>
+          <p class="candidatas-ajuda">
+            Se for o mesmo problema, junte a sua comunicação para aumentar a prioridade.
+          </p>
+          <div id="lista-candidatas" class="lista-candidatas"></div>
+        </section>
+      </section>
+
+      <section class="cartao" aria-labelledby="titulo-minhas">
+        <div class="cabecalho-secao">
+          <h2 id="titulo-minhas">As minhas comunicações</h2>
+          <span id="resumo-fila" class="resumo-fila"></span>
+        </div>
+        <ul id="lista-minhas" class="lista-minhas"></ul>
+      </section>
     </main>
+
+    <footer class="rodape">
+      <span>Identificador do dispositivo: <code id="id-cidadao">—</code></span>
+    </footer>
   </body>
 </html>
