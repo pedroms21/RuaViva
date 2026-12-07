@@ -607,7 +607,7 @@ Resultado:
 
 Dá o mesmo que no sprint anterior. O cursor é 6 e não 5 porque o T3 e o T6 também gastaram um número de versão sem o usar.
 
-Depois de reiniciar o servidor (Ctrl+C e `node --env-file=.env servidor.js`) a ocorrência continua lá:
+Depois de reiniciar o servidor (Ctrl+C e outra vez `MONGODB_URI=mongodb://127.0.0.1:27017/reporta-oral node --env-file=.env servidor.js`, com a mesma base; sem o `MONGODB_URI` o servidor usava a base do `.env`) a ocorrência continua lá:
 
 Comando:
 
@@ -902,11 +902,42 @@ Se a fila ficar vazia, faz o pull. No fim avisa as páginas abertas por `postMes
 
 No cenário (g) a pendente fica na lista com as tentativas a subir enquanto dá `503`. No cenário (i), com duas pendentes, a primeira fica com erro `410` e a segunda é enviada na mesma.
 
-Observado: no (g) a pendente ficou na lista durante os três `503` (1, 2 e 3 tentativas) e só saiu quando foi criada. No (i) o `410` marcou erro na pendente e não parou a sincronização.
+Como testar (Chrome: janela normal = cidadão A, janela anónima = cidadão B; servidor com a base vazia):
+
+1. A: comunicar um buraco em `40.5` / `-7.7` → «Criada — n.º 1».
+2. B (Ctrl+Shift+N, F5): comunicar um buraco em `40.50003` / `-7.7` → aparece a candidata n.º 1. Não escolher ainda.
+3. B: F12 → Application → Service workers → marcar **Offline**. Carregar em «É esta» (1.ª pendente) e comunicar outro buraco em `40.54` / `-7.74` (2.ª pendente). Ficam as duas «Por enviar».
+4. Resolver a n.º 1:
+
+Comando (Git Bash, com as variáveis do início da secção):
+
+```bash
+curl -si -X PATCH $U/v1/admin/ocorrencias/1 -H "$J" -H "X-Admin-Token: $T" -d '{"estado":"resolvida"}'
+```
+
+Resultado:
+
+```text
+HTTP/1.1 200 OK
+```
+
+5. B: desmarcar **Offline** (se for preciso, carregar em «Sincronizar»). A 1.ª fica com erro `410` e a 2.ª fica «Criada».
+
+Observado: no (g) a pendente ficou na lista durante os três `503` (1, 2 e 3 tentativas) e só saiu quando foi criada.
+
+Para o `410` com duas pendentes: com rede, apareceu a candidata n.º 1 e tirámos a rede antes de escolher «É esta» (1.ª pendente, um reforço). Ainda sem rede, comunicámos outro buraco noutro sítio (2.ª pendente). A 1.ª ficou com 2 tentativas falhadas por falta de rede e continuou na lista; a 2.ª ficou com 0, porque a sincronização parou logo na 1.ª.
+
+![Duas pendentes sem rede](capturas/13-duas-pendentes.png)
+
+Depois fizemos `PATCH` da n.º 1 para `resolvida` e voltámos a ligar a rede. A 1.ª ficou «✕ Erro: A ocorrência foi resolvida e já não aceita reforços.» e a 2.ª foi enviada na mesma: «Criada — n.º 2».
+
+![A 1.ª com erro 410 e a 2.ª criada](capturas/13-410-e-criada.png)
 
 ### Critério 14 · Um reforço sem rede de uma ocorrência entretanto resolvida dá `410` e o cidadão pode comunicá-la como nova
 
 Cenário (i): com rede, pedir as candidatas; tirar a rede e escolher «É esta»; resolver essa ocorrência com `PATCH`; voltar a ligar a rede. A pendente fica «Erro: A ocorrência foi resolvida…» e aparece o botão «Comunicar como nova ocorrência».
+
+Como testar: a seguir aos passos do critério 13, na janela B, carregar em «Comunicar como nova ocorrência» na pendente com erro → fica «Criada», com os mesmos dados.
 
 Observado: sem rede ficou «Por enviar» como reforço da n.º 3. Depois do `PATCH` e com a rede de volta ficou «✕ Erro: A ocorrência foi resolvida e já não aceita reforços.» com o botão. Ao carregar no botão ficou «Criada — n.º 4».
 
@@ -919,6 +950,22 @@ Observado: sem rede ficou «Por enviar» como reforço da n.º 3. Depois do `PAT
 A página pede uma sincronização de 30 em 30 segundos enquanto está visível, e também quando ganha foco. O pull traz a ocorrência com o estado novo e a lista é atualizada.
 
 Cenário (h): fazer `PATCH` de uma ocorrência do cidadão para `resolvida` e ver o estado mudar sem recarregar.
+
+Como testar: com a janela B aberta e visível (por exemplo a n.º 2 do critério 13, «Aberta»), resolver essa ocorrência e não recarregar a página.
+
+Comando (Git Bash, com as variáveis do início da secção):
+
+```bash
+curl -si -X PATCH $U/v1/admin/ocorrencias/2 -H "$J" -H "X-Admin-Token: $T" -d '{"estado":"resolvida"}'
+```
+
+Resultado:
+
+```text
+HTTP/1.1 200 OK
+```
+
+Em até 30 s, ou logo ao clicar na janela, a etiqueta passa de «Aberta» a «Resolvida».
 
 Observado: com a página aberta, o `PATCH` da n.º 1 para `resolvida` deu `200` e a etiqueta passou de «Aberta» para «Resolvida» sem recarregar (desta vez apareceu logo ao fim de 1 s; no máximo são 30 s).
 
