@@ -10,6 +10,7 @@
     "start": "node --env-file=.env servidor.js"
   },
   "dependencies": {
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "mongoose": "^8.14.0"
   }
 }

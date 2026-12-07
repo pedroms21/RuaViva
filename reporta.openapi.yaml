@@ -365,6 +365,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ocorrencia"
+        "400":
+          $ref: "#/components/responses/PedidoInvalido"
         "403":
           $ref: "#/components/responses/TokenAdminInvalido"
         "404":
