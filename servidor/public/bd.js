@@ -116,21 +116,37 @@
 
   // --- Pendentes ---
 
+  // A Idempotency-Key nasce com a pendente e acompanha-a em todas as tentativas.
+  function novaPendente(dados, cidadao) {
+    return {
+      ...dados,
+      chave: crypto.randomUUID(),
+      cidadao,
+      criadaEm: new Date().toISOString(),
+      tentativas: 0,
+      ultimaTentativa: null,
+      erro: null,
+      codigoErro: null,
+    };
+  }
+
   function acrescentarPendente(dados, cidadao) {
     return executarTransacao(['pendentes'], 'readwrite', async (tx) => {
-      const loja = tx.objectStore('pendentes');
-      const registo = {
-        ...dados,
-        chave: crypto.randomUUID(),
-        cidadao,
-        criadaEm: new Date().toISOString(),
-        tentativas: 0,
-        ultimaTentativa: null,
-        erro: null,
-        codigoErro: null,
-      };
-      const idLocal = await pedidoParaPromise(loja.add(registo));
+      const registo = novaPendente(dados, cidadao);
+      const idLocal = await pedidoParaPromise(tx.objectStore('pendentes').add(registo));
       return { ...registo, idLocal };
+    });
+  }
+
+  // Apaga uma pendente com erro e cria outra no seu lugar, na mesma transação:
+  // ou ficam as duas alterações, ou nenhuma.
+  function substituirPendente(idLocal, dados, cidadao) {
+    return executarTransacao(['pendentes'], 'readwrite', async (tx) => {
+      const loja = tx.objectStore('pendentes');
+      await pedidoParaPromise(loja.delete(idLocal));
+      const registo = novaPendente(dados, cidadao);
+      const novoId = await pedidoParaPromise(loja.add(registo));
+      return { ...registo, idLocal: novoId };
     });
   }
 
@@ -174,18 +190,33 @@
 
   // --- Confirmação e sincronização atómicas ---
 
+  // Grava a ocorrência só se for mais recente do que a que já existe no
+  // dispositivo. Uma resposta repetida (Idempotent-Replayed) traz a ocorrência
+  // tal como estava na primeira tentativa e não pode apagar dados mais novos.
+  async function gravarSeMaisRecente(loja, ocorrencia) {
+    const atual = await pedidoParaPromise(loja.get(ocorrencia.id));
+    if (atual && atual.versao > ocorrencia.versao) return;
+    await pedidoParaPromise(loja.put(ocorrencia));
+  }
+
+  // Numa única transação: apaga a pendente, regista o resultado em `minhas`
+  // e atualiza a ocorrência. Se alguma escrita falhar, nenhuma fica feita e a
+  // pendente continua na fila.
   function confirmarPendente(idLocal, resultado, ocorrencia) {
     return executarTransacao(['pendentes', 'minhas', 'ocorrencias'], 'readwrite', async (tx) => {
-      await pedidoParaPromise(tx.objectStore('pendentes').delete(idLocal));
+      const lojaPendentes = tx.objectStore('pendentes');
+      const pendente = await pedidoParaPromise(lojaPendentes.get(idLocal));
+      await pedidoParaPromise(lojaPendentes.delete(idLocal));
       await pedidoParaPromise(
         tx.objectStore('minhas').put({
           idLocal,
+          cidadao: pendente ? pendente.cidadao : null,
           ocorrenciaId: ocorrencia.id,
           resultado,
           enviadaEm: new Date().toISOString(),
         }),
       );
-      await pedidoParaPromise(tx.objectStore('ocorrencias').put(ocorrencia));
+      await gravarSeMaisRecente(tx.objectStore('ocorrencias'), ocorrencia);
     });
   }
 
@@ -193,7 +224,7 @@
     return executarTransacao(['ocorrencias', 'meta'], 'readwrite', async (tx) => {
       const lojaOcorrencias = tx.objectStore('ocorrencias');
       for (const ocorrencia of alteracoes) {
-        await pedidoParaPromise(lojaOcorrencias.put(ocorrencia));
+        await gravarSeMaisRecente(lojaOcorrencias, ocorrencia);
       }
       await pedidoParaPromise(
         tx.objectStore('meta').put({ chave: `cursor:${cidadao}`, valor: cursor }),
@@ -215,6 +246,11 @@
     );
   }
 
+  async function lerMinhasDe(cidadao) {
+    const todas = await lerMinhas();
+    return todas.filter((m) => !m.cidadao || m.cidadao === cidadao);
+  }
+
   function guardarOcorrencias(lista) {
     return executarTransacao(['ocorrencias'], 'readwrite', async (tx) => {
       const loja = tx.objectStore('ocorrencias');
@@ -231,6 +267,7 @@
     obterCidadao,
     obterCursor,
     acrescentarPendente,
+    substituirPendente,
     lerPendentesDe,
     registarTentativa,
     marcarErro,
@@ -239,6 +276,7 @@
     aplicarAlteracoes,
     lerOcorrencias,
     lerMinhas,
+    lerMinhasDe,
     guardarOcorrencias,
   };
 })(typeof self !== 'undefined' ? self : this);

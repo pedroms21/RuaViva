@@ -48,7 +48,7 @@ function simular503(_pedido, resposta, seguinte) {
 }
 
 // ---------------------------------------------------------------------------
-// Contadores atómicos e serialização por categoria
+// Contadores atómicos, versões e serialização por categoria
 // ---------------------------------------------------------------------------
 
 async function proximoContador(nome) {
@@ -63,6 +63,41 @@ async function proximoContador(nome) {
 async function lerVersaoAtual() {
   const registo = await Contador.findById('versao').lean();
   return registo ? registo.valor : 0;
+}
+
+// Cada versão é pedida ao Contador com $inc, uma de cada vez e pela ordem dos
+// pedidos, e fica "em curso" até terminar a escrita que a usa. O cursor de
+// /alteracoes nunca passa de uma versão cuja escrita ainda não terminou: se
+// passasse, o dispositivo avançava o cursor e nunca recebia essa alteração.
+let filaVersoes = Promise.resolve();
+const versoesEmCurso = new Set();
+let ultimaVersaoAtribuida = 0;
+
+function reservarVersao() {
+  const reserva = filaVersoes
+    .then(() => proximoContador('versao'))
+    .then((versao) => {
+      versoesEmCurso.add(versao);
+      if (versao > ultimaVersaoAtribuida) ultimaVersaoAtribuida = versao;
+      return versao;
+    });
+  filaVersoes = reserva.catch(() => {});
+  return reserva;
+}
+
+async function comVersao(trabalho) {
+  const versao = await reservarVersao();
+  try {
+    return await trabalho(versao);
+  } finally {
+    versoesEmCurso.delete(versao);
+  }
+}
+
+// Maior versão abaixo da qual todas as escritas já terminaram.
+function versaoEstavel() {
+  if (versoesEmCurso.size === 0) return ultimaVersaoAtribuida;
+  return Math.min(...versoesEmCurso) - 1;
 }
 
 const filasPorCategoria = new Map();
@@ -138,6 +173,54 @@ function procurarSemelhantes(categoria, localizacao, excluir = [], candidatasBd 
     }
   }
   return candidatas.sort((a, b) => a.distancia - b.distancia);
+}
+
+// ---------------------------------------------------------------------------
+// Escritas de ocorrências
+// ---------------------------------------------------------------------------
+
+async function criarOcorrencia(corpo, cidadao) {
+  const id = await proximoContador('ocorrenciaId');
+
+  // A fotografia é gravada antes da ocorrência: uma ocorrência visível com
+  // temFotografia: true tem sempre a fotografia disponível.
+  if (corpo.fotografia !== undefined) {
+    const dados = Buffer.from(corpo.fotografia.slice(PREFIXO_JPEG.length), 'base64');
+    await Fotografia.create({ ocorrenciaId: id, dados });
+  }
+
+  return comVersao((versao) => {
+    const agora = new Date().toISOString();
+    const { lat, lng, precisao } = corpo.localizacao;
+    return Ocorrencia.create({
+      id,
+      categoria: corpo.categoria,
+      descricao: corpo.descricao,
+      localizacao: { lat, lng, precisao },
+      temFotografia: corpo.fotografia !== undefined,
+      estado: 'aberta',
+      comunicacoes: 1,
+      cidadaos: [cidadao],
+      criadaEm: agora,
+      atualizadaEm: agora,
+      versao,
+    });
+  });
+}
+
+// Reforço numa única operação atómica: só altera se a ocorrência não estiver
+// resolvida e o cidadão ainda não constar. $max impede que uma escrita mais
+// lenta, com versão menor, faça a versão da ocorrência andar para trás.
+function reforcarAtomico(id, cidadao) {
+  return comVersao((versao) => Ocorrencia.updateOne(
+    { id, estado: { $ne: 'resolvida' }, cidadaos: { $ne: cidadao } },
+    {
+      $inc: { comunicacoes: 1 },
+      $addToSet: { cidadaos: cidadao },
+      $set: { atualizadaEm: new Date().toISOString() },
+      $max: { versao },
+    },
+  ));
 }
 
 // ---------------------------------------------------------------------------
@@ -295,13 +378,13 @@ app.get('/v1/ocorrencias/alteracoes', exigirCidadao, async (pedido, resposta) =>
   if (typeof desde !== 'string' || !/^\d+$/.test(desde)) {
     return enviarErro(resposta, 400, 'PEDIDO_INVALIDO', 'O parâmetro desde tem de ser um inteiro maior ou igual a 0.');
   }
-  const [alteracoes, cursor] = await Promise.all([
-    Ocorrencia.find({
-      cidadaos: pedido.cidadao,
-      versao: { $gt: Number(desde) },
-    }).sort({ versao: 1 }),
-    lerVersaoAtual(),
-  ]);
+  // O cursor é fixado antes da leitura: tudo o que tem versão até ele já está
+  // escrito, e o que vier depois fica para o pedido seguinte.
+  const cursor = versaoEstavel();
+  const alteracoes = await Ocorrencia.find({
+    cidadaos: pedido.cidadao,
+    versao: { $gt: Number(desde), $lte: cursor },
+  }).sort({ versao: 1 });
   resposta.set('Cache-Control', 'no-store').json({ alteracoes, cursor });
 });
 
@@ -328,87 +411,54 @@ app.post('/v1/ocorrencias', simular503, exigirCidadao, lerChaveIdempotencia, asy
   if (erro) return enviarErro(resposta, 400, 'PEDIDO_INVALIDO', erro);
   if (await responderSeRepetido(pedido, resposta)) return;
 
+  // Secção procurar → decidir → escrever: uma comunicação de cada vez por
+  // categoria (justificação em registo.md, «Antes de avançar» da 4.2).
   await serializarPorCategoria(corpo.categoria, async () => {
     if (await responderSeRepetido(pedido, resposta)) return;
 
-    const candidatasBd = await Ocorrencia.find({
-      categoria: corpo.categoria,
-      estado: { $ne: 'resolvida' },
-    });
-    const [semelhante] = procurarSemelhantes(
-      corpo.categoria,
-      corpo.localizacao,
-      corpo.recusadas ?? [],
-      candidatasBd,
-    );
+    const excluir = [...(corpo.recusadas ?? [])];
 
-    if (!semelhante) {
-      const agora = new Date().toISOString();
-      const [id, versao] = await Promise.all([
-        proximoContador('ocorrenciaId'),
-        proximoContador('versao'),
-      ]);
-      const { lat, lng, precisao } = corpo.localizacao;
-      const ocorrencia = await Ocorrencia.create({
-        id,
+    for (;;) {
+      const candidatasBd = await Ocorrencia.find({
         categoria: corpo.categoria,
-        descricao: corpo.descricao,
-        localizacao: { lat, lng, precisao },
-        temFotografia: corpo.fotografia !== undefined,
-        estado: 'aberta',
-        comunicacoes: 1,
-        cidadaos: [pedido.cidadao],
-        criadaEm: agora,
-        atualizadaEm: agora,
-        versao,
+        estado: { $ne: 'resolvida' },
       });
+      const [semelhante] = procurarSemelhantes(
+        corpo.categoria,
+        corpo.localizacao,
+        excluir,
+        candidatasBd,
+      );
 
-      if (corpo.fotografia !== undefined) {
-        const dados = Buffer.from(corpo.fotografia.slice(PREFIXO_JPEG.length), 'base64');
-        await Fotografia.create({ ocorrenciaId: id, dados });
+      if (!semelhante) {
+        const ocorrencia = await criarOcorrencia(corpo, pedido.cidadao);
+        return concluirPost(
+          pedido,
+          resposta,
+          201,
+          { resultado: 'criada', ocorrencia },
+          `/v1/ocorrencias/${ocorrencia.id}`,
+        );
       }
 
-      return concluirPost(
-        pedido,
-        resposta,
-        201,
-        { resultado: 'criada', ocorrencia },
-        `/v1/ocorrencias/${id}`,
-      );
+      const idAlvo = semelhante.ocorrencia.id;
+      const location = `/v1/ocorrencias/${idAlvo}`;
+      const resultadoUpdate = await reforcarAtomico(idAlvo, pedido.cidadao);
+      const ocorrencia = await Ocorrencia.findOne({ id: idAlvo });
+
+      if (resultadoUpdate.modifiedCount === 1) {
+        return concluirPost(pedido, resposta, 200, { resultado: 'reforcada', ocorrencia }, location);
+      }
+
+      if (ocorrencia && ocorrencia.estado !== 'resolvida' && ocorrencia.cidadaos.includes(pedido.cidadao)) {
+        return concluirPost(pedido, resposta, 200, { resultado: 'ja-comunicada', ocorrencia }, location);
+      }
+
+      // A ocorrência foi resolvida entre a procura e o reforço (o PATCH de
+      // administração não passa pela fila da categoria). Deixa de contar como
+      // semelhante e procura-se de novo.
+      excluir.push(idAlvo);
     }
-
-    const idAlvo = semelhante.ocorrencia.id;
-    const location = `/v1/ocorrencias/${idAlvo}`;
-    const agora = new Date().toISOString();
-    const novaVersao = await proximoContador('versao');
-
-    const resultadoUpdate = await Ocorrencia.updateOne(
-      { id: idAlvo, estado: { $ne: 'resolvida' }, cidadaos: { $ne: pedido.cidadao } },
-      {
-        $inc: { comunicacoes: 1 },
-        $addToSet: { cidadaos: pedido.cidadao },
-        $set: { versao: novaVersao, atualizadaEm: agora },
-      },
-    );
-
-    const ocorrenciaAtualizada = await Ocorrencia.findOne({ id: idAlvo });
-    if (resultadoUpdate.modifiedCount === 0) {
-      return concluirPost(
-        pedido,
-        resposta,
-        200,
-        { resultado: 'ja-comunicada', ocorrencia: ocorrenciaAtualizada },
-        location,
-      );
-    }
-
-    return concluirPost(
-      pedido,
-      resposta,
-      200,
-      { resultado: 'reforcada', ocorrencia: ocorrenciaAtualizada },
-      location,
-    );
   });
 });
 
@@ -424,18 +474,7 @@ app.post('/v1/ocorrencias/:id/reforcos', simular503, exigirCidadao, lerChaveIdem
     return enviarErro(resposta, 404, 'OCORRENCIA_INEXISTENTE', 'A ocorrência indicada não existe.');
   }
 
-  const agora = new Date().toISOString();
-  const novaVersao = await proximoContador('versao');
-
-  const resultadoUpdate = await Ocorrencia.updateOne(
-    { id: ocorrenciaId, estado: { $ne: 'resolvida' }, cidadaos: { $ne: pedido.cidadao } },
-    {
-      $inc: { comunicacoes: 1 },
-      $addToSet: { cidadaos: pedido.cidadao },
-      $set: { versao: novaVersao, atualizadaEm: agora },
-    },
-  );
-
+  const resultadoUpdate = await reforcarAtomico(ocorrenciaId, pedido.cidadao);
   const ocorrencia = await Ocorrencia.findOne({ id: ocorrenciaId });
   if (!ocorrencia) {
     return enviarErro(resposta, 404, 'OCORRENCIA_INEXISTENTE', 'A ocorrência indicada não existe.');
@@ -474,17 +513,18 @@ app.patch('/v1/admin/ocorrencias/:id', exigirAdministrador, async (pedido, respo
     return enviarErro(resposta, 400, 'PEDIDO_INVALIDO', 'O estado tem de ser aberta, em-resolucao ou resolvida.');
   }
 
-  const ocorrencia = await Ocorrencia.findOne({ id: ocorrenciaId });
+  let ocorrencia = await Ocorrencia.findOne({ id: ocorrenciaId });
   if (!ocorrencia) {
     return enviarErro(resposta, 404, 'OCORRENCIA_INEXISTENTE', 'A ocorrência indicada não existe.');
   }
 
   if (ocorrencia.estado !== estado) {
-    const novaVersao = await proximoContador('versao');
-    ocorrencia.estado = estado;
-    ocorrencia.versao = novaVersao;
-    ocorrencia.atualizadaEm = new Date().toISOString();
-    await ocorrencia.save();
+    const atualizada = await comVersao((versao) => Ocorrencia.findOneAndUpdate(
+      { id: ocorrenciaId, estado: { $ne: estado } },
+      { $set: { estado, atualizadaEm: new Date().toISOString() }, $max: { versao } },
+      { new: true },
+    ));
+    ocorrencia = atualizada || await Ocorrencia.findOne({ id: ocorrenciaId });
   }
 
   resposta.set('Cache-Control', 'no-store').json(ocorrencia);
@@ -516,7 +556,8 @@ async function iniciar() {
   }
 
   try {
-    await mongoose.connect(uri);
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+    ultimaVersaoAtribuida = await lerVersaoAtual();
     console.log('Ligação ao MongoDB estabelecida.');
   } catch (erro) {
     console.error(`Erro ao ligar ao MongoDB (${uri}): ${erro.message}`);

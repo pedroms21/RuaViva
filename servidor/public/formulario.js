@@ -1,5 +1,51 @@
 const LIMITE_FOTOGRAFIA_BYTES = 300 * 1024;
 
+// Centro inicial do mapa, só para o enquadrar: não é usado como localização.
+const CENTRO_MAPA = [40.281, -7.504];
+
+// Coordenadas escritas à mão não têm medição de precisão: assume-se um valor
+// conservador, pior do que todos os raios, para que a interface avise.
+const PRECISAO_MANUAL = 50;
+
+// Num toque no mapa, o erro é de alguns píxeis; converte-se para metros com a
+// escala do zoom atual (metros por píxel nos mosaicos do OpenStreetMap).
+const TOLERANCIA_TOQUE_PX = 10;
+
+const URL_LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+const URL_LEAFLET_CSS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+let carregamentoLeaflet = null;
+
+// Se a página abriu sem rede, o Leaflet não carregou; quando a rede voltar,
+// tenta-se de novo sem recarregar a página.
+function garantirLeaflet() {
+  if (typeof window.L !== 'undefined') return Promise.resolve(true);
+  if (carregamentoLeaflet) return carregamentoLeaflet;
+
+  carregamentoLeaflet = new Promise((resolve) => {
+    if (!document.querySelector(`link[href="${URL_LEAFLET_CSS}"]`)) {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = URL_LEAFLET_CSS;
+      document.head.appendChild(css);
+    }
+    const script = document.createElement('script');
+    script.src = URL_LEAFLET_JS;
+    script.onload = () => resolve(true);
+    script.onerror = () => {
+      script.remove();
+      carregamentoLeaflet = null;
+      resolve(false);
+    };
+    document.head.appendChild(script);
+  });
+  return carregamentoLeaflet;
+}
+
+function precisaoDoMapa(mapa, lat) {
+  const metrosPorPixel = (156543.03 * Math.cos((lat * Math.PI) / 180)) / 2 ** mapa.getZoom();
+  return Math.max(3, Math.round(metrosPorPixel * TOLERANCIA_TOQUE_PX));
+}
+
 function carregarImagem(ficheiro) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(ficheiro);
@@ -106,7 +152,7 @@ export function inicializarFormulario({
 
   let fotoBlobAtual = null;
   let urlPreviewAtual = null;
-  let precisaoAtual = 15;
+  let precisaoAtual = null;
   let mapa = null;
   let marcador = null;
 
@@ -132,34 +178,56 @@ export function inicializarFormulario({
       return;
     }
     if (precisaoAtual > cat.raio) {
+      const conselho = navigator.onLine && mapa && !divMapa.hidden
+        ? 'Toque no mapa ou arraste o marcador para o local exato do problema.'
+        : 'Sem mapa, a comunicação segue com esta precisão e o servidor decide se é a mesma ocorrência.';
       avisoPrecisao.textContent =
-        `Aviso: a precisão atual (${Math.round(precisaoAtual)} m) é pior do que o raio da categoria ` +
-        `«${cat.descricao}» (${cat.raio} m). Se tiver rede, ajuste o ponto no mapa.`;
+        `Aviso: a precisão atual (±${Math.round(precisaoAtual)} m) é pior do que o raio da categoria ` +
+        `«${cat.descricao}» (${cat.raio} m). ${conselho}`;
       avisoPrecisao.hidden = false;
     } else {
       avisoPrecisao.hidden = true;
     }
   }
 
-  function definirCoordenadas(lat, lng, precisao = null) {
+  function colocarMarcador(lat, lng) {
+    if (!mapa) return;
+    if (!marcador) {
+      marcador = window.L.marker([lat, lng], { draggable: true }).addTo(mapa);
+      marcador.on('dragend', () => {
+        const pos = marcador.getLatLng();
+        definirCoordenadas(pos.lat, pos.lng, precisaoDoMapa(mapa, pos.lat), 'mapa');
+      });
+    } else {
+      marcador.setLatLng([lat, lng]);
+    }
+  }
+
+  // origem: 'gps' (precisão medida), 'mapa' (estimada pelo zoom) ou 'manual'.
+  function definirCoordenadas(lat, lng, precisao, origem) {
     campoLat.value = Number(lat).toFixed(6);
     campoLng.value = Number(lng).toFixed(6);
-    if (precisao !== null) {
-      precisaoAtual = Math.round(precisao);
-      infoPrecisao.textContent = `Precisão: ±${precisaoAtual} m`;
+    precisaoAtual = Math.round(precisao);
+    if (origem === 'gps') {
+      infoPrecisao.textContent = `Precisão do GPS: ±${precisaoAtual} m`;
+    } else if (origem === 'mapa') {
+      infoPrecisao.textContent = `Ponto indicado no mapa: ±${precisaoAtual} m`;
+    } else {
+      infoPrecisao.textContent = `Coordenadas escritas à mão: precisão estimada ±${precisaoAtual} m`;
     }
-    if (mapa && marcador) {
-      marcador.setLatLng([lat, lng]);
-      mapa.setView([lat, lng], Math.max(mapa.getZoom(), 17));
+    if (mapa) {
+      colocarMarcador(lat, lng);
+      if (origem !== 'mapa') mapa.setView([lat, lng], Math.max(mapa.getZoom(), 17));
     }
     atualizarAvisoPrecisao();
   }
 
-  function atualizarEstadoMapa() {
-    const temRede = navigator.onLine && typeof window.L !== 'undefined';
-    if (!temRede) {
+  async function atualizarEstadoMapa() {
+    const temLeaflet = navigator.onLine && (await garantirLeaflet());
+    if (!temLeaflet || !navigator.onLine) {
       divMapa.hidden = true;
       avisoMapa.hidden = false;
+      atualizarAvisoPrecisao();
       return;
     }
 
@@ -167,9 +235,10 @@ export function inicializarFormulario({
     avisoMapa.hidden = true;
 
     if (!mapa) {
-      const latInicial = Number(campoLat.value) || 40.281;
-      const lngInicial = Number(campoLng.value) || -7.504;
-      mapa = window.L.map('mapa').setView([latInicial, lngInicial], 16);
+      const lat = Number(campoLat.value);
+      const lng = Number(campoLng.value);
+      const temPonto = campoLat.value !== '' && campoLng.value !== '';
+      mapa = window.L.map('mapa').setView(temPonto ? [lat, lng] : CENTRO_MAPA, temPonto ? 17 : 14);
 
       const camada = window.L.tileLayer(
         'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -186,17 +255,14 @@ export function inicializarFormulario({
       });
       camada.addTo(mapa);
 
-      marcador = window.L.marker([latInicial, lngInicial], { draggable: true }).addTo(mapa);
-      marcador.on('dragend', () => {
-        const pos = marcador.getLatLng();
-        definirCoordenadas(pos.lat, pos.lng, 5);
-      });
+      if (temPonto) colocarMarcador(lat, lng);
       mapa.on('click', (ev) => {
-        definirCoordenadas(ev.latlng.lat, ev.latlng.lng, 5);
+        definirCoordenadas(ev.latlng.lat, ev.latlng.lng, precisaoDoMapa(mapa, ev.latlng.lat), 'mapa');
       });
     } else {
       setTimeout(() => mapa.invalidateSize(), 50);
     }
+    atualizarAvisoPrecisao();
   }
 
   function obterGps() {
@@ -211,11 +277,15 @@ export function inicializarFormulario({
           pos.coords.latitude,
           pos.coords.longitude,
           pos.coords.accuracy,
+          'gps',
         );
       },
       () => {
-        infoPrecisao.textContent =
-          'Não foi possível obter GPS. Pode indicar ou ajustar as coordenadas.';
+        if (precisaoAtual === null) {
+          infoPrecisao.textContent = navigator.onLine
+            ? 'Não foi possível obter o GPS. Indique o local no mapa ou escreva as coordenadas.'
+            : 'Não foi possível obter o GPS. Escreva as coordenadas do local.';
+        }
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
@@ -271,6 +341,9 @@ export function inicializarFormulario({
 
   async function gravarReforco(ocorrenciaId, dadosBase) {
     const cidadao = await obterCidadao();
+    // A categoria, a localização e a fotografia não seguem no pedido de
+    // reforço, mas ficam na pendente: se o servidor responder 410, o cidadão
+    // pode comunicá-la como nova sem voltar a preencher o formulário.
     await window.ReportaBD.acrescentarPendente(
       {
         tipo: 'reforco',
@@ -278,6 +351,7 @@ export function inicializarFormulario({
         categoria: dadosBase.categoria,
         descricao: dadosBase.descricao,
         localizacao: dadosBase.localizacao,
+        fotografia: dadosBase.fotografia || null,
         comentario: dadosBase.descricao,
       },
       cidadao,
@@ -390,21 +464,17 @@ export function inicializarFormulario({
 
   botaoGps.addEventListener('click', obterGps);
 
-  campoLat.addEventListener('change', () => {
+  function coordenadasEscritas() {
+    if (campoLat.value === '' || campoLng.value === '') return;
     const lat = Number(campoLat.value);
     const lng = Number(campoLng.value);
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      definirCoordenadas(lat, lng);
+      definirCoordenadas(lat, lng, PRECISAO_MANUAL, 'manual');
     }
-  });
+  }
 
-  campoLng.addEventListener('change', () => {
-    const lat = Number(campoLat.value);
-    const lng = Number(campoLng.value);
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      definirCoordenadas(lat, lng);
-    }
-  });
+  campoLat.addEventListener('change', coordenadasEscritas);
+  campoLng.addEventListener('change', coordenadasEscritas);
 
   form.addEventListener('submit', async (evento) => {
     evento.preventDefault();
@@ -422,14 +492,18 @@ export function inicializarFormulario({
     if (descricao.length < 10 || descricao.length > 500) {
       return mostrarErro('A descrição tem de ter entre 10 e 500 caracteres.');
     }
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-      return mostrarErro('Indique coordenadas válidas (latitude e longitude).');
+    if (
+      campoLat.value === '' || campoLng.value === ''
+      || !Number.isFinite(lat) || lat < -90 || lat > 90
+      || !Number.isFinite(lng) || lng < -180 || lng > 180
+    ) {
+      return mostrarErro('Indique a localização: GPS, ponto no mapa ou latitude e longitude.');
     }
 
     const dadosBase = {
       categoria,
       descricao,
-      localizacao: { lat, lng, precisao: precisaoAtual },
+      localizacao: { lat, lng, precisao: precisaoAtual ?? PRECISAO_MANUAL },
       fotografia: fotoBlobAtual,
     };
 
@@ -455,7 +529,6 @@ export function inicializarFormulario({
   window.addEventListener('offline', atualizarEstadoMapa);
 
   preencherCategorias();
-  definirCoordenadas(40.281, -7.504, 15);
   atualizarEstadoMapa();
   obterGps();
 

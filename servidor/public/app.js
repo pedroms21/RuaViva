@@ -23,6 +23,11 @@ const listaMinhas = document.getElementById('lista-minhas');
 const resumoFila = document.getElementById('resumo-fila');
 const campoIdCidadao = document.getElementById('id-cidadao');
 
+// Com a página aberta e visível, pede-se uma sincronização de 30 em 30 s para
+// que as alterações feitas noutro lado (reforços de outros cidadãos, mudanças
+// de estado) cheguem sem recarregar.
+const INTERVALO_PULL_MS = 30 * 1000;
+
 let cidadaoAtual = null;
 let categoriasAtuais = [...CATEGORIAS_OMISSAO];
 let usaPlanoB = false;
@@ -92,6 +97,14 @@ function agendarNovaTentativaPlanoB() {
   }, esperaMs);
 }
 
+// Pedido de sincronização que não interfere com o backoff: se já há uma nova
+// tentativa agendada, é ela que manda.
+function pedirSyncSePossivel() {
+  if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+  if (temporizadorBackoff) return;
+  pedirSync();
+}
+
 async function carregarCategorias() {
   const guardadas = await window.ReportaBD.lerMeta('categorias');
   if (Array.isArray(guardadas) && guardadas.length > 0) {
@@ -119,7 +132,7 @@ async function renderizarMinhasComunicacoes() {
 
   const [pendentes, minhas, ocorrencias] = await Promise.all([
     window.ReportaBD.lerPendentesDe(cidadaoAtual),
-    window.ReportaBD.lerMinhas(),
+    window.ReportaBD.lerMinhasDe(cidadaoAtual),
     window.ReportaBD.lerOcorrencias(),
   ]);
 
@@ -177,14 +190,17 @@ async function renderizarMinhasComunicacoes() {
       btnNova.className = 'botao-secundario';
       btnNova.textContent = 'Comunicar como nova ocorrência';
       btnNova.addEventListener('click', async () => {
-        await window.ReportaBD.removerPendente(p.idLocal);
-        await window.ReportaBD.acrescentarPendente(
+        btnNova.disabled = true;
+        // A ocorrência resolvida já não é candidata no servidor; segue em
+        // `recusadas` apenas para deixar explícita a decisão do cidadão.
+        await window.ReportaBD.substituirPendente(
+          p.idLocal,
           {
             tipo: 'ocorrencia',
             categoria: p.categoria,
             descricao: p.descricao || 'Problema reaberto na via pública.',
             localizacao: p.localizacao,
-            fotografia: null,
+            fotografia: p.fotografia || null,
             recusadas: [p.ocorrenciaId],
           },
           cidadaoAtual,
@@ -305,11 +321,9 @@ async function iniciar() {
     estadoApp.textContent = 'Sem ligação à rede. As comunicações ficam guardadas no dispositivo.';
   });
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && navigator.onLine) {
-      pedirSync();
-    }
-  });
+  document.addEventListener('visibilitychange', pedirSyncSePossivel);
+  window.addEventListener('focus', pedirSyncSePossivel);
+  setInterval(pedirSyncSePossivel, INTERVALO_PULL_MS);
 
   estadoApp.textContent = 'Aplicação pronta (funciona com e sem ligação).';
 

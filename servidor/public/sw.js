@@ -1,10 +1,3 @@
-self.addEventListener('install', (evento) => {
-  evento.waitUntil(self.skipWaiting());
-});
-
-self.addEventListener('activate', (evento) => {
-  evento.waitUntil(self.clients.claim());
-});
 importScripts('/bd.js', '/sincronizacao.js');
 
 const CACHE_INTERFACE = 'interface-v1';
@@ -112,8 +105,11 @@ self.addEventListener('sync', (evento) => {
 
 self.addEventListener('message', (evento) => {
   if (evento.data && evento.data.tipo === 'sincronizar') {
-    correrSincronizacaoSemDuplicar().catch(() => {
-      // O erro já foi enviado às páginas por postMessage
-    });
+    // waitUntil mantém o service worker vivo até a sincronização terminar.
+    evento.waitUntil(
+      correrSincronizacaoSemDuplicar().catch(() => {
+        // O erro já foi enviado às páginas por postMessage; quem repete é a página (backoff).
+      }),
+    );
   }
 });

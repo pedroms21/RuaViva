@@ -57,12 +57,9 @@
     for (const pendente of fila) {
       await bd.registarTentativa(pendente.idLocal);
 
-      let resposta;
-      try {
-        resposta = await enviarPendente(pendente, cidadao);
-      } catch (erroRede) {
-        throw erroRede;
-      }
+      // Uma falha de rede rejeita o fetch: a exceção pára a sincronização com
+      // erro e a pendente fica na fila para a próxima tentativa.
+      const resposta = await enviarPendente(pendente, cidadao);
 
       if (resposta.status === 201 || resposta.status === 200) {
         const dados = await resposta.json();
@@ -93,6 +90,10 @@
       if (resposta.status >= 500) {
         throw new Error(`Erro ${resposta.status} do servidor.`);
       }
+
+      // Qualquer outra resposta não prevista no contrato (3xx, 403, 413, 429…)
+      // também pára com erro: na dúvida, a pendente nunca é apagada.
+      throw new Error(`Resposta inesperada ${resposta.status} do servidor.`);
     }
 
     const restantes = (await bd.lerPendentesDe(cidadao)).filter((p) => !p.erro);
