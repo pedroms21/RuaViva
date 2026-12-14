@@ -3,7 +3,7 @@ openapi: 3.0.3
 info:
   title: API Reporta
   version: 1.0.0
-  description: Contrato da PWA de comunicação de ocorrências na via pública. No sprint inicial, as oito operações devolvem a resposta provisória 501.
+  description: Contrato da PWA de comunicação de ocorrências na via pública. As operações protegidas identificam o cidadão pela sessão (cookie, depois de entrar com o GitHub) ou, sem sessão, pelo UUID do dispositivo em X-Cidadao.
 
 servers:
   - url: http://localhost:3000
@@ -25,8 +25,6 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Categoria"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
 
   /v1/ocorrencias/semelhantes:
     get:
@@ -78,8 +76,6 @@ paths:
                           description: Distância ao ponto consultado, em metros.
         "400":
           $ref: "#/components/responses/PedidoInvalido"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
 
   /v1/ocorrencias:
     get:
@@ -113,14 +109,13 @@ paths:
                   $ref: "#/components/schemas/Ocorrencia"
         "400":
           $ref: "#/components/responses/PedidoInvalido"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
     post:
       operationId: comunicarOcorrencia
       summary: Comunicar uma ocorrência
       description: Cria uma ocorrência ou junta a comunicação à ocorrência semelhante mais próxima que o cidadão não tenha recusado.
       security:
         - cidadao: []
+        - sessao: []
       parameters:
         - $ref: "#/components/parameters/ChaveIdempotencia"
       requestBody:
@@ -193,8 +188,6 @@ paths:
           $ref: "#/components/responses/CidadaoEmFalta"
         "409":
           $ref: "#/components/responses/ConflitoIdempotencia"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
         "503":
           $ref: "#/components/responses/Indisponivel"
 
@@ -204,6 +197,7 @@ paths:
       summary: Reforçar uma ocorrência
       security:
         - cidadao: []
+        - sessao: []
       parameters:
         - $ref: "#/components/parameters/IdOcorrencia"
         - $ref: "#/components/parameters/ChaveIdempotencia"
@@ -262,8 +256,6 @@ paths:
           $ref: "#/components/responses/ConflitoIdempotencia"
         "410":
           $ref: "#/components/responses/OcorrenciaResolvida"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
         "503":
           $ref: "#/components/responses/Indisponivel"
 
@@ -293,8 +285,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Erro"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
 
   /v1/ocorrencias/alteracoes:
     get:
@@ -302,6 +292,7 @@ paths:
       summary: Obter as alterações do cidadão
       security:
         - cidadao: []
+        - sessao: []
       parameters:
         - name: desde
           in: query
@@ -334,8 +325,6 @@ paths:
           $ref: "#/components/responses/PedidoInvalido"
         "401":
           $ref: "#/components/responses/CidadaoEmFalta"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
 
   /v1/admin/ocorrencias/{id}:
     patch:
@@ -371,8 +360,116 @@ paths:
           $ref: "#/components/responses/TokenAdminInvalido"
         "404":
           $ref: "#/components/responses/OcorrenciaInexistente"
-        "501":
-          $ref: "#/components/responses/NaoImplementado"
+
+  /v1/auth/github/inicio:
+    get:
+      operationId: iniciarEntrada
+      summary: Começar a entrada com o GitHub
+      description: >-
+        Gera o state e o code_verifier, guarda-os no cookie temporário oauth
+        (HttpOnly, Secure, SameSite=Lax, Path=/v1/auth, 10 minutos) e redireciona
+        para o GitHub com response_type=code, client_id, redirect_uri, state,
+        code_challenge = BASE64URL(SHA-256(code_verifier)) e code_challenge_method=S256.
+        Sem a autenticação configurada no servidor, redireciona para /?entrada=indisponivel.
+      responses:
+        "302":
+          description: Redirecionamento para a página de autorização do GitHub.
+          headers:
+            Location:
+              description: URL de autorização do GitHub com os parâmetros do pedido.
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              description: Cookie temporário oauth com o state e o code_verifier.
+              schema:
+                type: string
+            Cache-Control:
+              $ref: "#/components/headers/CacheSemArmazenamento"
+
+  /v1/auth/github/retorno:
+    get:
+      operationId: concluirEntrada
+      summary: Receber o regresso do GitHub
+      description: >-
+        Compara o state recebido com o do cookie temporário, que é apagado em
+        qualquer caso. Com o state certo, troca o código pelo token no GitHub
+        (com o code_verifier), lê o identificador da conta e cria a sessão. O
+        token do GitHub fica no servidor e não é guardado.
+      parameters:
+        - name: code
+          in: query
+          required: false
+          description: Código de autorização devolvido pelo GitHub.
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Valor que tem de ser igual ao guardado no cookie temporário.
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          description: Erro devolvido pelo GitHub, por exemplo access_denied quando o utilizador recusa.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: >-
+            Regresso à aplicação. Com sucesso, para / com o cookie de sessão. Se o
+            utilizador recusar, para /?entrada=recusada; se a troca do código
+            falhar, para /?entrada=falhou. Nestes dois casos não é criada sessão.
+          headers:
+            Location:
+              description: Caminho na aplicação.
+              schema:
+                type: string
+                example: /
+            Set-Cookie:
+              description: >-
+                Apaga o cookie temporário oauth e, com sucesso, cria o cookie
+                sessao (JWT; HttpOnly; Secure; SameSite=Lax; Path=/).
+              schema:
+                type: string
+            Cache-Control:
+              $ref: "#/components/headers/CacheSemArmazenamento"
+        "400":
+          description: O state falta ou é diferente do guardado no cookie temporário. Não é criada sessão.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheSemArmazenamento"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Erro"
+
+  /v1/sessao:
+    get:
+      operationId: obterSessao
+      summary: Saber se há sessão
+      description: Uma sessão inválida ou expirada responde autenticado false e apaga o cookie.
+      responses:
+        "200":
+          description: Estado da sessão.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheSemArmazenamento"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sessao"
+    delete:
+      operationId: terminarSessao
+      summary: Sair
+      description: Apaga o cookie de sessão. Os dados guardados no dispositivo não são afetados.
+      responses:
+        "204":
+          description: Sessão terminada.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheSemArmazenamento"
 
 components:
   schemas:
@@ -441,6 +538,26 @@ components:
           type: integer
           minimum: 1
           description: Número crescente atribuído pelo servidor quando a ocorrência muda.
+    Sessao:
+      type: object
+      required: [autenticado]
+      properties:
+        autenticado:
+          type: boolean
+        fornecedor:
+          type: string
+          enum: [github]
+          description: Presente só com sessão.
+        nome:
+          type: string
+          description: Nome da conta (ou o login, se a conta não tiver nome). Presente só com sessão.
+        conta:
+          type: string
+          pattern: ^github:[0-9]+$
+          description: >-
+            Identidade da conta, <fornecedor>:<id>, presente só com sessão. O
+            dispositivo usa-a para marcar as pendentes criadas com a conta e
+            para o cursor da conta (cursor:<conta>).
     Erro:
       type: object
       required: [codigo, mensagem]
@@ -448,17 +565,26 @@ components:
         codigo:
           type: string
           minLength: 1
-          example: NAO_IMPLEMENTADO
+          example: OCORRENCIA_INEXISTENTE
         mensagem:
           type: string
           minLength: 1
-          example: Esta operação ainda está em preparação.
+          example: A ocorrência indicada não existe.
   securitySchemes:
     cidadao:
       type: apiKey
       in: header
       name: X-Cidadao
-      description: UUID guardado no dispositivo e enviado para identificar o cidadão nos pedidos protegidos.
+      description: UUID guardado no dispositivo e enviado para identificar o cidadão nos pedidos protegidos, quando não há cookie de sessão.
+    sessao:
+      type: apiKey
+      in: cookie
+      name: sessao
+      description: >-
+        Cookie HttpOnly, Secure, SameSite=Lax com um JWT assinado pelo servidor
+        (identidade github:<id> e expiração), criado depois de entrar com o
+        GitHub. Alternativa a X-Cidadao: com o cookie, o cidadão é a conta;
+        um cookie inválido ou expirado dá 401.
     administrador:
       type: apiKey
       in: header
@@ -515,7 +641,10 @@ components:
           schema:
             $ref: "#/components/schemas/Erro"
     CidadaoEmFalta:
-      description: O cabeçalho X-Cidadao está ausente ou é inválido.
+      description: >-
+        Sem identidade válida: sem cookie de sessão, o cabeçalho X-Cidadao está
+        ausente ou não é um UUID (CIDADAO_EM_FALTA); com cookie, a sessão é
+        inválida ou expirou (SESSAO_INVALIDA).
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheSemArmazenamento"
@@ -552,15 +681,6 @@ components:
             $ref: "#/components/schemas/Erro"
     OcorrenciaResolvida:
       description: A ocorrência foi resolvida e deixou de aceitar reforços.
-      headers:
-        Cache-Control:
-          $ref: "#/components/headers/CacheSemArmazenamento"
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Erro"
-    NaoImplementado:
-      description: Resposta provisória do sprint inicial.
       headers:
         Cache-Control:
           $ref: "#/components/headers/CacheSemArmazenamento"

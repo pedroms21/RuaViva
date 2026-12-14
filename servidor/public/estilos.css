@@ -266,6 +266,38 @@ button {
   border-color: rgba(255, 255, 255, 0.45);
 }
 
+a.botao-secundario {
+  display: inline-block;
+  padding: 0.55rem 0.95rem;
+  border: 1px solid;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.area-sessao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.nome-sessao {
+  font-size: 0.9rem;
+}
+
+/* Foco visível em todos os elementos interativos, também sobre o cabeçalho escuro. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.mapa:focus-visible {
+  outline: 3px solid #ffbf47;
+  outline-offset: 2px;
+}
+
 .botao-texto {
   background: transparent;
   color: var(--cor-erro-borda);
@@ -424,6 +456,8 @@ button {
   padding: 0 1rem;
   font-size: 0.8rem;
   color: var(--cor-suave);
+  display: grid;
+  gap: 0.25rem;
 }
 
 @media (max-width: 520px) {
