@@ -1278,7 +1278,16 @@ Observado no Chrome, com uma sessão de ensaio como a dos `curl` acima, sem pass
 - `meta` → `sessao` tem só `{ autenticado, fornecedor, nome, conta }`. Não há token do GitHub no IndexedDB, na Cache Storage (só ficheiros da interface) nem no `localStorage`, que a aplicação não usa;
 - «Sair» mostrou «Saiu da conta. As comunicações por enviar e o histórico continuam neste dispositivo.», e as pendentes e o histórico ficaram na lista.
 
-> **Por fazer:** repetir com a entrada real no GitHub e confirmar o mesmo.
+Observado depois, com a entrada real no GitHub (Chrome, perfil novo):
+
+- o cabeçalho passou a mostrar «Conta: Joel Fernandes» e «Sair», e `document.cookie` deu `''`;
+- comunicámos um buraco com a conta, que ficou «✓ Criada — n.º 1» com «Conta GitHub»;
+- no MongoDB, a ocorrência tem `"cidadaos":["github:102598221"]` e a chave de idempotência tem `"cidadao":"github:102598221"`. Procurámos em todas as coleções um token do GitHub (`gho_…`) e não há nenhum;
+- no IndexedDB:
+  - `meta` → `sessao` tem `{ autenticado: true, fornecedor: 'github', nome: 'Joel Fernandes', conta: 'github:102598221' }`;
+  - `meta` tem `cursor:<uuid do dispositivo>` e `cursor:github:102598221`;
+  - `minhas` tem `{ idLocal: 1, ocorrenciaId: 1, resultado: 'criada', cidadao: 'github:102598221' }`;
+- não há nenhum token nas lojas do IndexedDB. A Cache Storage só tem a `interface-v2`, sem URLs `/v1/`, e o `localStorage` está vazio.
 
 ### 4.6 · Cenário (j): a mesma conta em dois browsers
 
@@ -1352,11 +1361,19 @@ Observado no Chrome, com uma sessão de ensaio a que trocámos o cookie por um e
 
 ### 4.6 · Capturas do pedido ao GitHub e do cookie de sessão
 
-> **Por fazer:**
->
-> - DevTools → Network, com «Preserve log»: o pedido a `/v1/auth/github/inicio` com o `302` e o `Location` com `state`, `code_challenge` e `code_challenge_method=S256`;
-> - DevTools → Application → Cookies → `http://localhost:3000`: o cookie `sessao` com HttpOnly, Secure e SameSite `Lax`;
-> - consola: `document.cookie` a dar `""`.
+Tiradas no Chrome, com a entrada real no GitHub.
+
+DevTools → Network, com «Keep log» (antes chamado «Preserve log») e o filtro `inicio`. O pedido a `/v1/auth/github/inicio` respondeu `302 Found`. O `Location` leva `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` e `code_challenge_method=S256`. O `Set-Cookie` cria o cookie temporário `oauth` com `Max-Age=600; Path=/v1/auth; HttpOnly; Secure; SameSite=Lax`.
+
+![Network: 302 para o GitHub com state e code_challenge](capturas/46-network-inicio.png)
+
+DevTools → Application → Cookies → `http://localhost:3000`, depois de entrar. O cookie `sessao` tem `Path=/` e está marcado com HttpOnly, Secure e SameSite `Lax`. O valor é o JWT, que aparece cortado. O cookie temporário `oauth` já não existe, porque o retorno apagou-o.
+
+![Cookie de sessão com HttpOnly, Secure e SameSite=Lax](capturas/46-cookie-sessao.png)
+
+Consola, com a sessão aberta: `document.cookie` dá `''`. A página não consegue ler o cookie de sessão.
+
+![document.cookie vazio com a sessão aberta](capturas/46-document-cookie.png)
 
 ### Consolidação · Contrato
 
@@ -1369,7 +1386,7 @@ O `reporta.openapi.yaml` continua na versão 1.0.0 e foi revisto contra o servid
 - entraram as operações `GET /v1/auth/github/inicio` (`302`), `GET /v1/auth/github/retorno` (`302`; `400` com o `state` inválido), `GET /v1/sessao` (`200` com o esquema `Sessao`) e `DELETE /v1/sessao` (`204`);
 - o `400` do `PATCH` de administração, acrescentado no sprint anterior, mantém-se.
 
-> **Por fazer:** colar o ficheiro em https://editor.swagger.io e confirmar que não aparecem erros.
+Validado no editor Swagger (https://editor.swagger.io, File → Import file), sem erros.
 
 ### Consolidação · T1 a T7 com o servidor final
 
