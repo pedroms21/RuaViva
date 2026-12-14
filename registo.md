@@ -748,11 +748,9 @@ A página só grava em IndexedDB, na loja `pendentes`, e quem envia é o service
 
 Se a precisão for pior do que o raio da categoria, aparece um aviso. Sem rede o mapa não aparece, mas pode escrever-se a latitude e a longitude.
 
-Observado: sem rede, GPS com ±8 m, a fotografia ficou com 81 KB e a comunicação apareceu na lista como «⏳ Por enviar». Na captura diz «1 tentativa» porque o Chrome ainda tentou sincronizar e falhou; em modo avião a sério fica a 0.
+Observado: sem rede, GPS com ±8 m, a fotografia ficou com 81 KB e a comunicação apareceu na lista como «⏳ Por enviar».
 
-Nota: as capturas foram tiradas no Chrome com a rede desligada pelas DevTools (página e service worker) e a localização simulada. Para o (c) e o (d) usámos outros perfis do Chrome, para serem cidadãos diferentes.
-
-![Lista com a comunicação «Por enviar»](capturas/a-por-enviar.png)
+Nota (sprint E2-04): os cenários (a), (b), (d), (e), (f), (h) e (i) foram repetidos com a versão entregue, e as capturas desses cenários foram substituídas pelas novas. Estão em «Consolidação · Cenários (a) a (i) com a versão a entregar», com os passos para os repetir. Aqui ficam as observações deste sprint, com os números das ocorrências de então.
 
 ### Critério 7 · Nenhuma resposta de `/v1/` fica na Cache API
 
@@ -823,10 +821,6 @@ Cenário (e): com rede, escolher «É outra». Deve nascer uma ocorrência nova.
 
 Observado: apareceu a candidata n.º 1 a 4 m. Depois de «É outra» ficou «Criada — n.º 2».
 
-![Candidata antes de «É outra»](capturas/e-candidata.png)
-
-![Ocorrência nova depois de «É outra»](capturas/e-e-outra.png)
-
 ### Critério 11 · Sem rede, um problema que já existe termina em «Juntada à n.º …»
 
 Cenário (d): igual ao (c) mas sem rede. Quando sincroniza deve ficar «Juntada à n.º …».
@@ -840,10 +834,6 @@ Exemplo: a pendente 4 foi enviada sem rede e o servidor juntou-a à 87, que já 
 Tem de ser uma só transação porque o service worker pode ser parado a meio. Se ficasse só a primeira escrita, a comunicação desaparecia da lista. Se ficasse só a segunda, aparecia duas vezes e voltava a ser enviada. Assim ou ficam as três ou nenhuma.
 
 Observado: sem rede ficou «Por enviar». Quando a rede voltou passou a «Juntada à n.º 1 (3 comunicações)». No IndexedDB, `minhas` tem `{ idLocal: 1, ocorrenciaId: 1, resultado: 'reforcada' }`, `pendentes` ficou vazia e `ocorrencias` tem a n.º 1.
-
-![Sem rede, «Por enviar»](capturas/d-por-enviar.png)
-
-![Depois de sincronizar, «Juntada à n.º 1»](capturas/d-juntada.png)
 
 ### Critério 12 · Com a resposta perdida, o reforço é repetido com `Idempotent-Replayed: true` e o contador sobe uma vez
 
@@ -890,8 +880,6 @@ Cenário (f): no browser, com `SIMULAR_PERDA_RESPOSTA=1`, fazer um reforço. No 
 
 Observado: no Chrome foi o próprio browser que repetiu o `POST` logo a seguir, porque a ligação caiu sem resposta. O pedido do service worker levou a mesma `Idempotency-Key` e a resposta foi `201` com `Idempotent-Replayed: true`. A lista ficou «Juntada à n.º 4 (2 comunicações)» e no servidor a n.º 4 tem 2 comunicações (a de quem criou e esta), ou seja, só contou uma vez.
 
-![Reforço depois da resposta perdida](capturas/f-replay.png)
-
 ### Critério 13 · Uma falha de rede ou um `5xx` nunca apaga uma pendente; um `400`/`409`/`410` marca erro e a sincronização continua
 
 O `executarSincronizacao()` envia as pendentes uma a uma, por ordem de `idLocal`:
@@ -930,11 +918,7 @@ Observado: no (g) a pendente ficou na lista durante os três `503` (1, 2 e 3 ten
 
 Para o `410` com duas pendentes: com rede, apareceu a candidata n.º 1 e tirámos a rede antes de escolher «É esta» (1.ª pendente, um reforço). Ainda sem rede, comunicámos outro buraco noutro sítio (2.ª pendente). A 1.ª ficou com 2 tentativas falhadas por falta de rede e continuou na lista; a 2.ª ficou com 0, porque a sincronização parou logo na 1.ª.
 
-![Duas pendentes sem rede](capturas/13-duas-pendentes.png)
-
 Depois fizemos `PATCH` da n.º 1 para `resolvida` e voltámos a ligar a rede. A 1.ª ficou «✕ Erro: A ocorrência foi resolvida e já não aceita reforços.» e a 2.ª foi enviada na mesma: «Criada — n.º 2».
-
-![A 1.ª com erro 410 e a 2.ª criada](capturas/13-410-e-criada.png)
 
 ### Critério 14 · Um reforço sem rede de uma ocorrência entretanto resolvida dá `410` e o cidadão pode comunicá-la como nova
 
@@ -943,10 +927,6 @@ Cenário (i): com rede, pedir as candidatas; tirar a rede e escolher «É esta»
 Como testar: a seguir aos passos do critério 13, na janela B, carregar em «Comunicar como nova ocorrência» na pendente com erro → fica «Criada», com os mesmos dados.
 
 Observado: sem rede ficou «Por enviar» como reforço da n.º 3. Depois do `PATCH` e com a rede de volta ficou «✕ Erro: A ocorrência foi resolvida e já não aceita reforços.» com o botão. Ao carregar no botão ficou «Criada — n.º 4».
-
-![Erro 410 com o botão](capturas/i-410.png)
-
-![Depois de «Comunicar como nova ocorrência»](capturas/i-nova.png)
 
 ### Critério 15 · Um `PATCH` para `resolvida` aparece na vista sem recarregar
 
@@ -971,10 +951,6 @@ HTTP/1.1 200 OK
 Em até 30 s, ou logo ao clicar na janela, a etiqueta passa de «Aberta» a «Resolvida».
 
 Observado: com a página aberta, o `PATCH` da n.º 1 para `resolvida` deu `200` e a etiqueta passou de «Aberta» para «Resolvida» sem recarregar (desta vez apareceu logo ao fim de 1 s; no máximo são 30 s).
-
-![Antes do PATCH](capturas/h-antes.png)
-
-![Depois do PATCH, sem recarregar](capturas/h-depois.png)
 
 ### Critério 16 · `bd.js` funciona na página e no service worker, e o cliente não usa bibliotecas
 
@@ -1029,6 +1005,23 @@ O cidadão continua a poder comunicar e reforçar sem conta, com o UUID do dispo
 As dependências passaram a ser `express`, `mongoose` e `jsonwebtoken`, esta só para assinar e verificar a sessão. Os pedidos ao GitHub usam o `fetch` do Node e os valores aleatórios usam o módulo `crypto`. Não usamos Passport nem openid-client. Os cookies são lidos à mão (`lerCookies` no `servidor.js`), porque o `cookie-parser` seria mais uma dependência.
 
 Os `curl` desta secção correm no Git Bash, na pasta `servidor`, com as variáveis do início da secção do sprint E2-03 (`U`, `A`, `B`, `C`, `J` e `T`). As respostas têm os cabeçalhos que interessam e o corpo cortado com `…` quando é longo.
+
+Onde está cada teste:
+
+| O que se testa                                                                                               | Secção                                                                       |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| configuração do GitHub (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` e URL de retorno)                           | 4.6 · Fornecedor e configuração                                              |
+| `state`, `code_challenge` e `S256`; `state` alterado dá `400`; recusa no GitHub; `GET` e `DELETE /v1/sessao` | 4.6 · Identidade no servidor                                                 |
+| pendentes anónimas criadas antes de entrar; «Sair» não apaga nada; nenhum token no browser                   | 4.6 · Identidade das pendentes no dispositivo                                |
+| a mesma conta em dois browsers                                                                               | 4.6 · Cenário (j)                                                            |
+| sessão expirada com pendentes na fila                                                                        | 4.6 · Sessão expirada com pendentes na fila                                  |
+| Network, cookie de sessão e `document.cookie`                                                                | 4.6 · Capturas do pedido ao GitHub e do cookie de sessão                     |
+| contrato OpenAPI                                                                                             | Consolidação · Contrato                                                      |
+| T1 a T7                                                                                                      | Consolidação · T1 a T7 (os comandos estão no critério 2 do sprint E2-03)     |
+| cenários (a) a (i) e tabela de gatilhos                                                                      | Consolidação · Cenários (a) a (i) com a versão a entregar                    |
+| `navigator.storage.persist()`, acessibilidade e Lighthouse                                                   | Consolidação · `navigator.storage.persist()` e Consolidação · Acessibilidade |
+| vídeo com os cenários (b), (d) e (f)                                                                         | Entrega                                                                      |
+| arranque do zero e clone limpo                                                                               | Arranque do zero e Entrega                                                   |
 
 ### 4.6 · Fornecedor e configuração
 
@@ -1148,6 +1141,8 @@ Cache-Control: no-store
 ```
 
 Não há `Set-Cookie: sessao=…`, ou seja, não foi criada sessão, e o cookie temporário é apagado.
+
+Para repetir, pôr em `O` o valor do cookie `oauth` que o `curl` do início devolveu. Na recusa, abaixo, o `state` tem de ser a parte desse valor antes do ponto.
 
 **Recusa no GitHub**
 
@@ -1425,7 +1420,13 @@ Os mesmos comandos do critério 2 do sprint E2-03, com o servidor final (MongoDB
 
 São os resultados do sprint anterior. Depois de reiniciar o servidor com a mesma base, a ocorrência 1 continua lá e a repetição do T2 continua a responder `200` com `Idempotent-Replayed: true`.
 
-### Consolidação · Cenários (a) a (i) e tabela de gatilhos
+Para repetir:
+
+1. No Git Bash, na pasta `servidor`, arrancar o servidor com uma base nova, para os ids começarem em 1: `MONGODB_URI=mongodb://127.0.0.1:27017/reporta-t1t7 node --env-file=.env servidor.js`. Para repetir outra vez, usar outro nome de base.
+2. Noutro Git Bash, criar as variáveis do início da secção do sprint E2-03.
+3. Correr os comandos do critério 2 desse sprint, pela ordem. Cada comando é uma só linha.
+
+### Consolidação · Cenários (a) a (i) com a versão a entregar
 
 O que mudou nesta versão e se vê nos cenários:
 
@@ -1436,9 +1437,227 @@ O que mudou nesta versão e se vê nos cenários:
 
 Observado no Chrome com esta versão: a página abre sem erros na consola e fica controlada pelo service worker. Comunicar com e sem conta dá «Criada». Em Cache Storage só há a `interface-v2`, sem nenhum URL `/v1/`.
 
-> **Por fazer:** repetir os cenários (a) a (i) no Chrome e no Firefox com esta versão, confirmar os resultados dos critérios 6 a 15 do sprint E2-03 e substituir as capturas em `capturas/` (todas mostram a lista, que agora tem a identidade de cada comunicação).
+Os cenários foram repetidos a 14/12/2026 no Chrome 158, numa base vazia e por esta ordem: (a), (b), (d), (e), (f), (h) e (i). O (c) e o (g) são no Firefox e ficam para o fim, para não mudarem os números dos outros. Os passos abaixo servem para os repetir. Os números das ocorrências são os que aparecem quando se começa com a base vazia e se segue esta ordem. As capturas que mudaram (todas as que mostram a lista, que agora tem a identidade de cada comunicação) foram substituídas em `capturas/`.
 
-Tabela de gatilhos com a versão a entregar:
+#### Preparação
+
+1. **Servidor com uma base vazia.** No Git Bash, a partir da raiz do repositório:
+
+   ```bash
+   cd servidor
+   MONGODB_URI=mongodb://127.0.0.1:27017/reporta-cenarios node --env-file=.env servidor.js
+   ```
+
+   O `MONGODB_URI` escrito antes do `node` ganha ao do `.env`. Para repetir tudo do início, usar outro nome de base (por exemplo `reporta-cenarios-2`).
+
+2. **Variáveis para os `curl`.** Noutro Git Bash (este fica livre para os comandos):
+
+   ```bash
+   U=http://localhost:3000
+   J='Content-Type: application/json'
+   T=<valor de ADMIN_TOKEN no .env>
+   ```
+
+   Cada `curl` é uma só linha. No PowerShell, o `curl` é outro comando: escreve-se `curl.exe`, também numa só linha, por exemplo:
+
+   ```powershell
+   curl.exe -s "http://localhost:3000/v1/ocorrencias/alteracoes?desde=0" -H "X-Cidadao: <identificador do dispositivo>"
+   ```
+
+3. **Dois cidadãos no Chrome.** O cidadão A é uma janela normal. O B é outro perfil do Chrome (ou uma janela anónima, Ctrl+Shift+N). Cada um tem o seu IndexedDB e o seu identificador. Abrir `http://localhost:3000` nas duas janelas, lado a lado, e confirmar que aparece «Entrar com GitHub», ou seja, que estão sem conta (se aparecer «Sair», carregar em «Sair»). O identificador de cada cidadão está no rodapé, em «Identificador do dispositivo». É esse UUID que vai no `X-Cidadao`, e não um nome.
+
+4. **Tirar a rede.** O servidor está no mesmo computador, por isso o modo de avião do Windows não serve: os pedidos a `localhost` continuam a passar. A rede tira-se nas DevTools (F12), em dois sítios:
+   - Network → no menu «No throttling», escolher «Offline» (a página);
+   - Application → Service workers → marcar «Offline» (o service worker).
+
+   Para devolver a rede, desfazer os dois. Fechar as DevTools também devolve a rede.
+
+5. **Fotografia e GPS.** Para a fotografia serve qualquer imagem do computador, por exemplo `C:\Windows\Web\Wallpaper\Windows\img0.jpg`. Para simular o GPS: DevTools → ⋮ → More tools → Sensors → Location, escrever a latitude e a longitude do passo e carregar em «Obter localização GPS». Também se podem escrever a latitude e a longitude nos campos. Nesse caso a precisão estimada é ±50 m e aparece um aviso, que não impede de comunicar.
+
+Nos ensaios, a rede foi tirada à página e ao service worker como fazem as caixas «Offline» das DevTools. A localização do (a) foi simulada com ±8 m, e nos outros cenários as coordenadas foram escritas nos campos.
+
+#### (a) Sem rede, comunicar com fotografia e localização: «Por enviar»
+
+Na janela A:
+
+1. Tirar a rede e recarregar (F5). A aplicação abre na mesma, servida pelo service worker, com «○ Sem rede (modo offline)». O mapa não aparece, e no lugar dele está o aviso de que se pode submeter com as coordenadas.
+2. Comunicar um buraco: categoria «Buraco na via», descrição «Buraco grande junto à paragem do autocarro», uma fotografia e a localização 40.281 / -7.504.
+3. Resultado: «Comunicação guardada localmente (Por enviar).» e, na lista, «⏳ Por enviar (0 tentativas)», com «Buraco na via · Sem conta».
+
+Observado: a página abriu sem rede, com «Aplicação pronta (funciona com e sem ligação).». O GPS deu ±8 m e a fotografia ficou com 81 KB. A comunicação ficou «⏳ Por enviar (0 tentativas)», e no servidor as alterações do dispositivo continuavam vazias (`{"alteracoes":[],"cursor":0}`).
+
+![(a) Sem rede: «Por enviar»](capturas/a-por-enviar.png)
+
+#### (b) A rede volta com a aplicação fechada (está no vídeo)
+
+A seguir ao (a), ainda sem rede:
+
+1. Copiar o identificador do rodapé da janela A e guardá-lo no Git Bash: `D=<identificador do dispositivo>`.
+2. Abrir um separador novo (Ctrl+T) e fechar o separador da aplicação. As DevTools fecham com ele e a rede volta. O separador novo serve para a janela não fechar, porque com a janela fechada o Chrome pode sair e o `sync` só corre quando voltar a abrir.
+3. Sem abrir a aplicação, perguntar ao servidor:
+
+   ```bash
+   curl -s "$U/v1/ocorrencias/alteracoes?desde=0" -H "X-Cidadao: $D"
+   ```
+
+4. Resultado: a ocorrência n.º 1 já está no servidor. Ao abrir de novo a aplicação, a lista mostra «✓ Criada — n.º 1».
+
+As alterações só trazem o que o cidadão desse identificador comunicou. Se a comunicação tiver sido feita com conta («Conta GitHub» na lista), não aparece com o UUID. Para ver todas as ocorrências abertas de uma zona, sem identificador: `curl -s "$U/v1/ocorrencias?bbox=-10,36,-6,43"` (oeste, sul, este, norte).
+
+Observado: fechámos o separador da aplicação ainda sem rede, e o `curl` com o identificador continuou vazio. Depois devolvemos a rede ao service worker, com a aplicação fechada. Um segundo depois, o `curl` já mostrava:
+
+```text
+{"alteracoes":[{"id":1,"categoria":"buraco","descricao":"Buraco grande junto à paragem do autocarro",…,"temFotografia":true,"estado":"aberta","comunicacoes":1,…,"versao":1}],"cursor":1}
+```
+
+Não havia nenhuma página da aplicação aberta, por isso o envio só podia vir do service worker, com o evento `sync` disparado pelo Chrome. Ao abrir a aplicação, a lista mostrou «✓ Criada — n.º 1», «Aberta», com «Sem conta».
+
+![(b) Depois de abrir a aplicação: «Criada — n.º 1»](capturas/b-criada.png)
+
+#### (d) Sem rede, o mesmo problema: «Juntada à n.º …» (está no vídeo)
+
+Na janela B (outro cidadão), com a aplicação já aberta com rede, para o service worker estar instalado:
+
+1. Tirar a rede.
+2. Comunicar um buraco em 40.28102 / -7.50402, a menos de 3 m da n.º 1, com a descrição «Buraco na faixa da direita, junto à paragem». Sem rede não há candidatas, e fica «⏳ Por enviar (0 tentativas)».
+3. Devolver a rede. O Chrome dispara o `sync` e o servidor junta a comunicação à n.º 1, que está dentro do raio de 15 m.
+4. Resultado: «✓ Juntada à n.º 1 (2 comunicações)».
+
+Observado: sem rede, «⏳ Por enviar (0 tentativas)», com «Sem conta». Menos de um segundo depois de a rede voltar, ficou «✓ Juntada à n.º 1 (2 comunicações)». No servidor, a n.º 1 tem `"comunicacoes":2` e `"versao":2`.
+
+![(d) Sem rede: «Por enviar»](capturas/d-por-enviar.png)
+
+![(d) Com a rede de volta: «Juntada à n.º 1»](capturas/d-juntada.png)
+
+#### (e) Com rede, «É outra»: nasce uma ocorrência nova
+
+Na janela B, com rede:
+
+1. Comunicar um buraco em 40.28109 / -7.504, «Outro buraco, do lado oposto da rua».
+2. Aparece a candidata «Ocorrência n.º 1 · buraco», «A 10 m · 2 comunicação(ões)», com a fotografia do (a). Carregar em «É outra».
+3. Resultado: «✓ Criada — n.º 2».
+
+Observado: apareceu só a candidata n.º 1, a 10 m. Depois de «É outra», ficou «✓ Criada — n.º 2».
+
+![(e) A candidata n.º 1](capturas/e-candidata.png)
+
+![(e) Depois de «É outra»: «Criada — n.º 2»](capturas/e-e-outra.png)
+
+#### (f) Resposta perdida: a 2.ª tentativa tem `Idempotent-Replayed: true` (está no vídeo)
+
+1. No terminal do servidor, Ctrl+C e arrancar com a simulação:
+
+   ```bash
+   MONGODB_URI=mongodb://127.0.0.1:27017/reporta-cenarios SIMULAR_PERDA_RESPOSTA=1 node --env-file=.env servidor.js
+   ```
+
+   Com esta opção, o servidor grava cada comunicação, mas fecha a ligação sem responder à primeira tentativa de cada `Idempotency-Key`.
+2. Abrir `chrome://inspect/#service-workers` e carregar em «inspect» no `http://localhost:3000/sw.js`. Abre as DevTools do service worker: separador Network.
+3. Na janela A, com rede, comunicar um buraco em 40.28109 / -7.50401, «Buraco do lado oposto da rua, junto ao passeio». Aparecem as candidatas n.º 2 (a 1 m) e n.º 1 (a 10 m). Carregar em «É esta» na n.º 2.
+4. No Network do service worker, o `POST /v1/ocorrencias/2/reforcos` falha sem resposta (`net::ERR_EMPTY_RESPONSE`), e a pendente fica «⏳ Por enviar (1 tentativa)». Se continuar «Por enviar», carregar em «Sincronizar».
+5. Resultado: a 2.ª tentativa leva a mesma `Idempotency-Key` e a resposta é `201`, com `Idempotent-Replayed: true`. A lista mostra «✓ Juntada à n.º 2 (2 comunicações)».
+6. Ctrl+C e arrancar outra vez o servidor sem a simulação (o comando da preparação).
+
+Depois de reiniciar o servidor, a comunicação pode ficar «Por enviar (0 tentativas)» com rede. Acontece quando uma sincronização falhou enquanto o servidor estava parado: o Chrome adia a etiqueta durante uns minutos (ver a tabela de gatilhos). «Sincronizar» envia logo.
+
+Observado: depois de «É esta», a pendente ficou «Por enviar (0 tentativas)», porque o Chrome estava a adiar a sincronização por causa do reinício do servidor. Carregámos duas vezes em «Sincronizar», e o service worker fez estas duas tentativas:
+
+```text
+POST /v1/ocorrencias/2/reforcos   Idempotency-Key: 13d0ded3-68e8-4c0f-a1f4-2e14762059d0   falhou: net::ERR_EMPTY_RESPONSE
+POST /v1/ocorrencias/2/reforcos   Idempotency-Key: 13d0ded3-68e8-4c0f-a1f4-2e14762059d0   201, Idempotent-Replayed: true
+```
+
+Desta vez o Chrome não repetiu o `POST` sozinho, como no sprint anterior: depois da 1.ª tentativa, a pendente ficou «Por enviar (1 tentativa)» até ao segundo «Sincronizar». A lista ficou «✓ Juntada à n.º 2 (2 comunicações)». No servidor, a n.º 2 tem `"comunicacoes":2` (a de B, que a criou, e a de A), ou seja, o reforço contou uma só vez.
+
+![(f) Depois da resposta perdida: «Juntada à n.º 2»](capturas/f-replay.png)
+
+#### (h) Um `PATCH` para `resolvida` aparece sem recarregar
+
+Com a janela B visível (não minimizada nem tapada por outras janelas), onde está «✓ Criada — n.º 2» e «Aberta»:
+
+1. Resolver a n.º 2:
+
+   ```bash
+   curl -si -X PATCH $U/v1/admin/ocorrencias/2 -H "$J" -H "X-Admin-Token: $T" -d '{"estado":"resolvida"}'
+   ```
+
+   No PowerShell:
+
+   ```powershell
+   Invoke-RestMethod -Method Patch -Uri http://localhost:3000/v1/admin/ocorrencias/2 -Headers @{ 'X-Admin-Token' = '<ADMIN_TOKEN>' } -ContentType 'application/json' -Body '{"estado":"resolvida"}'
+   ```
+
+2. Não recarregar a página. Em até 30 s, ou logo ao clicar na janela, a etiqueta passa de «Aberta» a «Resolvida».
+
+Observado: o `PATCH` deu `200` com `"estado":"resolvida"` e `"versao":5`. Sem recarregar, a etiqueta passou a «Resolvida» 14 s depois.
+
+![(h) Antes do PATCH](capturas/h-antes.png)
+
+![(h) Depois do PATCH, sem recarregar](capturas/h-depois.png)
+
+#### (i) Duas pendentes sem rede; a 1.ª dá `410` e pode ser comunicada como nova
+
+Este cenário mostra também o critério 13 do sprint E2-03: um `410` marca erro e a sincronização continua com a pendente seguinte.
+
+1. Janela A, com rede: comunicar um buraco em 40.5 / -7.7, «Buraco na entrada do parque de estacionamento» → «✓ Criada — n.º 3».
+2. Janela B, com rede: comunicar um buraco em 40.50003 / -7.7, «Buraco fundo à entrada do parque». Aparece a candidata n.º 3, a 3 m. Ainda não escolher.
+3. Janela B: tirar a rede. Carregar em «É esta» (1.ª pendente, um reforço da n.º 3). Depois, comunicar outro buraco em 40.54 / -7.74, «Buraco na estrada para a aldeia» (2.ª pendente). Ficam as duas «⏳ Por enviar».
+4. Resolver a n.º 3:
+
+   ```bash
+   curl -si -X PATCH $U/v1/admin/ocorrencias/3 -H "$J" -H "X-Admin-Token: $T" -d '{"estado":"resolvida"}'
+   ```
+
+5. Janela B: devolver a rede (se for preciso, carregar em «Sincronizar»). O reforço fica «✕ Erro: A ocorrência foi resolvida e já não aceita reforços.», com o botão «Comunicar como nova ocorrência». A 2.ª pendente é enviada na mesma e fica «✓ Criada — n.º 4».
+6. Carregar em «Comunicar como nova ocorrência». Fica «✓ Criada — n.º 5», com a descrição e a localização do reforço.
+
+Observado:
+
+- no passo 1, a comunicação de A ficou «Por enviar (0 tentativas)» com rede, porque o Chrome ainda estava a adiar a etiqueta por causa do reinício do servidor no (f). Com «Sincronizar», ficou «✓ Criada — n.º 3»;
+- em B, sem rede, ficaram as duas pendentes com 0 tentativas;
+- depois do `PATCH` da n.º 3 (`200`, `"versao":7`) e com a rede de volta, o reforço ficou com o erro e o botão, e a 2.ª pendente ficou «✓ Criada — n.º 4»;
+- com «Comunicar como nova ocorrência», ficou «✓ Criada — n.º 5». No servidor, a n.º 5 tem a descrição «Buraco fundo à entrada do parque» e a localização 40.50003 / -7.7.
+
+![(i) Duas pendentes sem rede](capturas/13-duas-pendentes.png)
+
+![(i) A 1.ª com o erro 410 e a 2.ª criada](capturas/13-410-e-criada.png)
+
+![(i) O erro 410 com o botão](capturas/i-410.png)
+
+![(i) Depois de «Comunicar como nova ocorrência»: «Criada — n.º 5»](capturas/i-nova.png)
+
+#### (c) No Firefox, com rede, outro cidadão: «É esta»
+
+O Firefox é outro browser, por isso é outro cidadão. Não tem Background Sync: a página manda a mensagem `{ tipo: 'sincronizar' }` ao service worker (plano B). Com rede, depois do (i):
+
+1. Abrir `http://localhost:3000` no Firefox.
+2. Comunicar um buraco em 40.28104 / -7.504, com uma descrição à escolha (pelo menos 10 caracteres).
+3. Aparece a candidata «Ocorrência n.º 1 · buraco», «A 4 m · 2 comunicação(ões)», com a fotografia do (a). Carregar em «É esta».
+4. Resultado: «✓ Juntada à n.º 1 (3 comunicações)», com «Sem conta».
+
+Observado no sprint E2-03, no Firefox 161: ver o critério 10. O cartão da candidata não mudou nesta versão, por isso a captura `capturas/c-candidata.png` continua válida.
+
+> **Por repetir:** este cenário no Firefox com esta versão (o Firefox não está instalado no computador onde se repetiram os outros). Registar aqui o resultado e substituir `capturas/c-e-esta.png`, porque a lista passou a mostrar «Sem conta».
+
+#### (g) No Firefox, três `503` seguidos: novas tentativas com backoff
+
+1. No terminal do servidor, Ctrl+C e arrancar com a simulação. O servidor responde `503` às 3 primeiras comunicações e depois volta ao normal:
+
+   ```bash
+   MONGODB_URI=mongodb://127.0.0.1:27017/reporta-cenarios SIMULAR_503=3 node --env-file=.env servidor.js
+   ```
+
+2. No Firefox, abrir a consola (F12 → Consola) e comunicar um buraco em 40.29 / -7.51, «Buraco grande na rotunda do hospital».
+3. Resultado: na consola aparecem três linhas `[Plano B] Tentativa falhada (n). Próxima tentativa em … ms.`, com esperas perto de 1 s, 2 s e 4 s (variam entre 70 % e 130 %). A lista mostra «⏳ Por enviar» com 1, 2 e 3 tentativas e, à 4.ª, «✓ Criada — n.º 6».
+4. Ctrl+C e arrancar outra vez o servidor sem a simulação.
+
+Observado no sprint E2-03, no Firefox 161: ver o critério 9.
+
+> **Por repetir:** este cenário no Firefox com esta versão. Registar aqui o resultado e substituir `capturas/g-tentativas.png` e `capturas/g-criada.png`, porque a lista passou a mostrar «Sem conta».
+
+#### Tabela de gatilhos
+
+Com a versão a entregar:
 
 | Gatilho                                          | Chrome                                                                                                                       | Firefox                                     | Quem sincroniza | Resultado no servidor                        |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------- | -------------------------------------------- |
@@ -1451,7 +1670,7 @@ Tabela de gatilhos com a versão a entregar:
 | sessão expirada com pendentes da conta           | o `sync` termina sem erro e não é repetido                                                                                   | sem backoff                                 | service worker  | `401`; nada muda; a página pede nova entrada |
 | nova entrada com o GitHub                        | a página pede o `sync` ao arrancar                                                                                           | mensagem ao service worker ao arrancar      | service worker  | `201` ou `200`, uma vez por pendente         |
 
-A linha do `503` corrige a do sprint anterior. Nos ensaios desta versão vimos que, depois de um `sync` falhado, o Chrome guarda a etiqueta para mais tarde, e o pedido de 30 em 30 s da página (que volta a registar a mesma etiqueta) não o faz correr mais cedo. Só a mensagem direta do botão «Sincronizar» envia logo.
+A linha do `503` corrige a do sprint anterior. Nos ensaios desta versão vimos que, depois de um `sync` falhado, o Chrome guarda a etiqueta para mais tarde, e o pedido de 30 em 30 s da página (que volta a registar a mesma etiqueta) não o faz correr mais cedo. Só a mensagem direta do botão «Sincronizar» envia logo. Nos cenários (f) e (i) vimos o mesmo depois de reiniciar o servidor: uma comunicação feita com rede ficou «Por enviar (0 tentativas)», e «Sincronizar» enviou-a logo.
 
 ### Consolidação · `navigator.storage.persist()`
 
@@ -1459,10 +1678,14 @@ No arranque, a página chama `navigator.storage.persisted()` e, se der `false`, 
 
 Sem armazenamento persistente, o browser pode apagar o IndexedDB e a cache da aplicação quando falta espaço. Isso inclui as pendentes que ainda não foram enviadas.
 
-- Chrome: não pergunta nada ao utilizador. Dá `true` ou `false` conforme o uso do site (por exemplo, se a aplicação estiver instalada ou nos marcadores). Num perfil novo, sem a aplicação instalada, deu `false`.
+- Chrome: não pergunta nada ao utilizador. Dá `true` ou `false` conforme o uso do site (por exemplo, se a aplicação estiver instalada ou nos marcadores).
 - Firefox: pergunta ao utilizador se o site pode guardar dados de forma persistente, e o resultado depende da resposta.
 
-> **Por fazer:** registar o resultado no Chrome com a aplicação instalada e no Firefox depois de responder à pergunta.
+Observado no Chrome 158, em três perfis (o dos ensaios da 4.6 e os dois dos cenários), sem a aplicação instalada: a consola mostrou `[Armazenamento] navigator.storage.persist(): false` e o rodapé «Armazenamento: não persistente (o browser pode apagá-lo se faltar espaço)».
+
+Como ver no Firefox: abrir `http://localhost:3000` num perfil sem dados deste site e responder à pergunta que aparece junto à barra de endereço. O resultado fica no rodapé e na consola (F12 → Consola).
+
+> **Por registar:** o resultado no Firefox (o Firefox não está instalado no computador onde se fizeram os outros ensaios).
 
 ### Consolidação · Acessibilidade
 
@@ -1473,7 +1696,11 @@ Sem armazenamento persistente, o browser pode apagar o IndexedDB e a cache da ap
 - As mensagens de estado usam `role="status"` ou `aria-live`, para serem lidas quando mudam.
 - O formulário usa-se só com o teclado (Tab e Enter). No mapa, as setas e as teclas + e − do Leaflet deslocam e aproximam, e a localização também se pode escrever nos campos de latitude e longitude.
 
-> **Por fazer:** correr o Lighthouse (DevTools → Lighthouse → Accessibility, modo Mobile), corrigir o que apontar e registar a pontuação.
+**Lighthouse.** Para correr: DevTools → Lighthouse, Mode «Navigation», Device «Mobile», com a categoria «Accessibility» marcada, e «Analyze page load».
+
+Observado no Chrome 158, com o Lighthouse 13.5.0 das DevTools (emula um Moto G Power, com ecrã de 412×823): **Accessibility 100**. A auditoria de acessibilidade não apontou nenhum problema, por isso não houve nada a corrigir. Corremos as quatro categorias que vêm marcadas; as outras deram Performance 84, Best Practices 96 e SEO 91.
+
+![Lighthouse em modo Mobile: Accessibility 100](capturas/lighthouse-mobile.png)
 
 ## 4.8 · Reflexão
 
@@ -1589,9 +1816,47 @@ Deve responder `201 Created`, com `Location: /v1/ocorrencias/1` e `"resultado":"
 
 ## Entrega
 
-**Vídeo.** Até 3 minutos, com os cenários (b), (d) e (f).
+**Vídeo.** Até 3 minutos, com os cenários (b), (d) e (f). Os passos e os resultados esperados estão em «Consolidação · Cenários (a) a (i) com a versão a entregar». Aqui fica a ordem para caberem em 3 minutos. A ocorrência do (f) é criada antes de gravar, e por isso os números são diferentes dos da consolidação.
 
-> **Por fazer:** indicar aqui onde está o vídeo (ligação ou caminho no repositório).
+Antes de gravar:
+
+1. No Git Bash, na pasta `servidor`, arrancar o servidor com uma base vazia:
+
+   ```bash
+   MONGODB_URI=mongodb://127.0.0.1:27017/reporta-video node --env-file=.env servidor.js
+   ```
+
+2. Noutro Git Bash, criar as variáveis `U` e `J` da preparação e a ocorrência que vai ser reforçada no (f), de outro cidadão. Fica a n.º 1:
+
+   ```bash
+   curl -si -X POST $U/v1/ocorrencias -H "$J" -H "X-Cidadao: 33333333-3333-4333-8333-333333333333" -H "Idempotency-Key: eeeeeeee-0000-4000-8000-000000000001" -d '{"categoria":"buraco","descricao":"Buraco junto a passadeira","localizacao":{"lat":40.2820,"lng":-7.5050,"precisao":5}}'
+   ```
+
+3. Abrir as janelas A e B do Chrome lado a lado em `http://localhost:3000`, as duas sem conta e com as DevTools abertas (F12).
+4. Copiar o identificador do rodapé da janela A e guardá-lo no Git Bash: `D=<identificador do dispositivo>`.
+5. Ter à mão uma imagem para a fotografia.
+
+A gravar: Win+Shift+R abre a gravação de ecrã da Ferramenta de Recorte. Escolher a zona do ecrã e carregar em «Iniciar»; no fim, «Parar» e guardar o MP4.
+
+1. **(b), cerca de 1 minuto.**
+   1. Na janela A, tirar a rede (Network → «Offline» e Application → Service workers → «Offline») e recarregar: a aplicação abre sem rede.
+   2. Comunicar um buraco em 40.281 / -7.504, com fotografia. Fica «⏳ Por enviar (0 tentativas)».
+   3. Ctrl+T e fechar o separador da aplicação.
+   4. No Git Bash: `curl -s "$U/v1/ocorrencias/alteracoes?desde=0" -H "X-Cidadao: $D"`. A n.º 2 já está no servidor.
+   5. Abrir a aplicação outra vez: «✓ Criada — n.º 2».
+2. **(d), cerca de 45 segundos.**
+   1. Na janela B, tirar a rede e comunicar um buraco em 40.28102 / -7.50402. Fica «⏳ Por enviar».
+   2. Devolver a rede: «✓ Juntada à n.º 2 (2 comunicações)».
+3. **(f), cerca de 1 minuto.**
+   1. No terminal do servidor, Ctrl+C e `MONGODB_URI=mongodb://127.0.0.1:27017/reporta-video SIMULAR_PERDA_RESPOSTA=1 node --env-file=.env servidor.js`.
+   2. Abrir `chrome://inspect/#service-workers`, carregar em «inspect» no `sw.js` de `localhost:3000` e abrir o separador Network.
+   3. Na janela A, comunicar um buraco em 40.28201 / -7.505 e carregar em «É esta» na candidata n.º 1.
+   4. A 1.ª tentativa do `POST /v1/ocorrencias/1/reforcos` falha sem resposta. Carregar em «Sincronizar» até ficar «✓ Juntada à n.º 1 (2 comunicações)».
+   5. No Network, abrir a última tentativa: `201`, a mesma `Idempotency-Key` da 1.ª e `Idempotent-Replayed: true`.
+
+Depois de gravar, carregar o vídeo no YouTube como «Não listado» (ou no Google Drive ou no OneDrive, com partilha por ligação) e pôr a ligação aqui.
+
+> **Por preencher:** a ligação para o vídeo.
 
 **Ensaio num clone limpo.** No PowerShell, numa pasta fora do repositório:
 
