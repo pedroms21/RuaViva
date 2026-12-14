@@ -1321,13 +1321,26 @@ O contador subiu uma só vez, e a conta recebe a ocorrência nas alterações em
 
 Como testar nos browsers:
 
-1. Entrar com a mesma conta do GitHub no Chrome e no Firefox.
+1. Entrar com a mesma conta do GitHub em dois browsers (por exemplo, Chrome e Firefox, ou dois perfis do Chrome).
 2. Criar um buraco com outro cidadão (o primeiro `curl` acima).
-3. No Chrome, comunicar o mesmo buraco e escolher «É esta». Fica «✓ Juntada à n.º … (2 comunicações)», com «Conta GitHub» ao lado da categoria.
-4. No Firefox, fazer o mesmo. Fica «✓ Já tinha comunicado — n.º … (2 comunicações)».
-5. Fazer `PATCH` da ocorrência para `resolvida` e, sem recarregar, esperar até 30 s. Nos dois browsers a etiqueta passa a «Resolvida».
+3. No primeiro browser, comunicar o mesmo buraco e escolher «É esta». Fica «✓ Juntada à n.º … (2 comunicações)», com «Conta GitHub» ao lado da categoria.
+4. No segundo browser, fazer o mesmo. Fica «✓ Já tinha comunicado — n.º … (2 comunicações)».
+5. Fazer `PATCH` da ocorrência para `resolvida` e, sem recarregar, esperar até 30 s com as duas páginas visíveis. Nos dois browsers a etiqueta passa a «Resolvida».
 
-> **Por fazer:** captura dos dois browsers lado a lado no passo 4 e no passo 5.
+Observado com a entrada real no GitHub, em dois perfis do Chrome com a mesma conta. Cada perfil é um browser à parte, com os seus cookies, o seu IndexedDB e o seu UUID.
+
+- O buraco n.º 4 foi criado por outro cidadão, sem conta.
+- No primeiro browser, a candidata apareceu «A 1 m · 1 comunicação(ões)». Depois de «É esta», ficou «✓ Juntada à n.º 4 (2 comunicações)».
+- No segundo browser, a candidata já mostrava «2 comunicação(ões)». Depois de «É esta», ficou «✓ Já tinha comunicado — n.º 4 (2 comunicações)».
+- No servidor, a n.º 4 tem `"comunicacoes":2` e `"cidadaos":["33333333-…","github:102598221"]`: a conta contou uma só vez.
+
+![A mesma conta em dois browsers: o contador sobe uma só vez](capturas/j-dois-browsers.png)
+
+Depois do `PATCH` da n.º 4 para `resolvida`, as duas páginas passaram a «Resolvida» ao fim de 22 s, sem recarregar. Estavam abertas há 575 s e 155 s, ou seja, desde antes do `PATCH`.
+
+![As duas páginas mostram «Resolvida» sem recarregar](capturas/j-resolvida.png)
+
+A página só pede alterações de 30 em 30 s enquanto está visível. Com uma janela minimizada ou tapada por outras, a alteração só chega quando a janela volta a ficar visível ou ganha foco.
 
 ### 4.6 · Sessão expirada com pendentes na fila
 
