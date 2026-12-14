@@ -1572,6 +1572,8 @@ node --env-file=.env servidor.js
 
 O `MONGODB_URI` definido no terminal ganha ao do `.env`. Assim o T1 corre numa base vazia e dá o id 1. Depois, correr o T1 do passo 4 de «Arranque do zero».
 
+Observado num clone limpo da branch `Sprint-E2-04`: o clone não tem `.env` nem `node_modules`. O `npm install` instalou as três dependências (`express`, `jsonwebtoken` e `mongoose`), e o servidor arrancou com «Ligação ao MongoDB estabelecida.» e «Reporta disponível em http://localhost:3000/». O T1 respondeu `201 Created`, com `Location: /v1/ocorrencias/1` e `"resultado":"criada"`.
+
 **Tag.** No commit a entregar:
 
 ```bash
