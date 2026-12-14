@@ -1363,14 +1363,19 @@ Como testar:
 
 O pedido dá `401`: `SESSAO_INVALIDA` se o cookie ainda lá estiver, ou `CIDADAO_EM_FALTA` se o browser já o tiver apagado (o `Max-Age` do cookie é igual à duração da sessão).
 
-Observado no Chrome, com uma sessão de ensaio a que trocámos o cookie por um expirado:
+Observado no Chrome, com a entrada real no GitHub e o servidor arrancado com `SESSAO_MINUTOS=2`. Tirámos a rede à página e ao service worker, como a caixa **Offline** do DevTools:
 
-- a pendente ficou na lista e o servidor não a recebeu;
-- apareceu «Entrar de novo»;
-- `getTags()` do `SyncManager` deu `[]`, ou seja, não ficou nenhum `sync` à espera de nova tentativa;
-- depois da nova entrada, a pendente ficou «Criada» e, no servidor, a descrição aparece numa só ocorrência, com 1 comunicação.
+- depois de entrar, o cookie `sessao` tinha 119 s de vida;
+- sem rede, a comunicação ficou «⏳ Por enviar (0 tentativas)», com «Conta GitHub»;
+- passados os 2 minutos, o browser apagou o cookie. Com a rede de volta, a página pediu `GET /v1/sessao` (`autenticado: false`) e o `sync`. O service worker parou sem erro e avisou a página;
+- a página mostrou «A sessão terminou e há comunicações da conta por enviar. Entre de novo para as enviar; nada foi apagado.» e «Entrar de novo», e a pendente continuou «Por enviar»;
+- `getTags()` do `SyncManager` deu `[]`, ou seja, não ficou nenhum `sync` à espera de nova tentativa, e no servidor ainda não havia nenhuma ocorrência com aquela descrição.
 
-> **Por fazer:** repetir com a entrada real e `SESSAO_MINUTOS=2`, e tirar captura do passo 5 e do passo 6.
+![Sessão expirada: «Entrar de novo» e a pendente continua por enviar](capturas/sessao-expirada.png)
+
+Depois de «Entrar de novo», o GitHub devolveu logo o browser (a aplicação já estava autorizada). O arranque da página pediu o `sync` e a pendente ficou «✓ Criada — n.º 5». No servidor, a descrição aparece numa só ocorrência, a n.º 5, com `"comunicacoes":1` e `"cidadaos":["github:102598221"]`: chegou uma única vez e com a identidade da conta.
+
+![Depois de entrar de novo, a pendente é enviada uma vez](capturas/sessao-reentrada.png)
 
 ### 4.6 · Capturas do pedido ao GitHub e do cookie de sessão
 
