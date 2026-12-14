@@ -1012,7 +1012,7 @@ Onde está cada teste:
 | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
 | configuração do GitHub (`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` e URL de retorno)                           | 4.6 · Fornecedor e configuração                                              |
 | `state`, `code_challenge` e `S256`; `state` alterado dá `400`; recusa no GitHub; `GET` e `DELETE /v1/sessao` | 4.6 · Identidade no servidor                                                 |
-| pendentes anónimas criadas antes de entrar; «Sair» não apaga nada; nenhum token no browser                   | 4.6 · Identidade das pendentes no dispositivo                                |
+| pendentes anónimas e da conta, com e sem rede; «Sair» não apaga nada; nenhum token no browser                | 4.6 · Identidade das pendentes no dispositivo                                |
 | a mesma conta em dois browsers                                                                               | 4.6 · Cenário (j)                                                            |
 | sessão expirada com pendentes na fila                                                                        | 4.6 · Sessão expirada com pendentes na fila                                  |
 | Network, cookie de sessão e `document.cookie`                                                                | 4.6 · Capturas do pedido ao GitHub e do cookie de sessão                     |
@@ -1265,10 +1265,29 @@ A consequência é que, se a mesma pessoa comunicar o mesmo buraco uma vez sem c
 
 Se uma pendente da conta estiver no início da fila e a sessão atual for de outra conta, o service worker pára como na sessão expirada. A pendente fica à espera que a conta com que foi criada volte a entrar.
 
+Como testar (no Chrome, com a entrada no GitHub configurada; as caixas «Offline» são as do passo 4 da preparação dos cenários):
+
+1. Sem conta, marcar só Application → Service workers → **Offline**. O service worker fica sem rede e a página continua com rede, para se poder entrar no GitHub.
+2. Comunicar um buraco. Fica «⏳ Por enviar», com «Sem conta».
+3. Carregar em «Entrar com GitHub» e entrar. Ao voltar, aparecem «Conta: …» (com o nome da conta) e «Sair», e a pendente continua «Por enviar», com «Sem conta».
+4. Desmarcar **Offline** e carregar em «Sincronizar». Fica «✓ Criada — n.º …», ainda com «Sem conta», e aparece nas alterações do identificador do rodapé:
+
+   ```bash
+   curl -s "$U/v1/ocorrencias/alteracoes?desde=0" -H "X-Cidadao: <identificador do dispositivo>"
+   ```
+
+5. Já com a conta, tirar a rede à página e ao service worker (as duas caixas «Offline») e comunicar outro buraco. Fica «⏳ Por enviar», com «Conta GitHub».
+6. Devolver a rede (se continuar «Por enviar», carregar em «Sincronizar»). Fica «✓ Criada — n.º …», com «Conta GitHub». Esta não aparece no `curl` do passo 4, porque foi enviada com a conta.
+7. Na consola, `document.cookie` dá `''`. Em Application, ver o IndexedDB (`meta` → `sessao`), a Cache Storage e o Local Storage: não há nenhum token do GitHub.
+8. Carregar em «Sair». As pendentes e o histórico continuam na lista.
+
+Sem a OAuth App, a sessão de ensaio `S` dos `curl` acima também serve: em Application → Cookies → `http://localhost:3000`, acrescentar o cookie `sessao` com esse valor e recarregar a página.
+
 Observado no Chrome, com uma sessão de ensaio como a dos `curl` acima, sem passar pelo GitHub:
 
 - a pendente «Banco partido, comunicado antes de entrar», criada sem conta, ficou «⏳ Por enviar», com «Sem conta» ao lado da categoria. Depois de entrar, ficou «✓ Criada — n.º 4», ainda com «Sem conta». A ocorrência aparece nas alterações do UUID do dispositivo e não nas da conta;
 - com conta, as comunicações ficaram «✓ Criada — n.º …», com «Conta GitHub» ao lado da categoria. No IndexedDB, as entradas de `minhas` guardam a identidade de cada uma, e `meta` tem `cursor:<uuid>` e `cursor:github:…`;
+- com conta e sem rede (página e service worker), a comunicação ficou «⏳ Por enviar (0 tentativas)», com «Conta GitHub». 0,3 s depois de a rede voltar, ficou «✓ Criada — n.º 7». No MongoDB, a n.º 7 tem `"cidadaos":["github:1001"]` e a chave de idempotência tem `"cidadao":"github:1001"`. A ocorrência aparece nas alterações da conta e não nas do UUID do dispositivo;
 - `document.cookie` deu `""` com a sessão aberta. O cookie `sessao` é HttpOnly e a página não o lê;
 - `meta` → `sessao` tem só `{ autenticado, fornecedor, nome, conta }`. Não há token do GitHub no IndexedDB, na Cache Storage (só ficheiros da interface) nem no `localStorage`, que a aplicação não usa;
 - «Sair» mostrou «Saiu da conta. As comunicações por enviar e o histórico continuam neste dispositivo.», e as pendentes e o histórico ficaram na lista.
@@ -1350,7 +1369,7 @@ A página não faz backoff. Mostra «A sessão terminou e há comunicações da 
 Como testar:
 
 1. Arrancar o servidor com uma sessão de 2 minutos: `SESSAO_MINUTOS=2 node --env-file=.env servidor.js`.
-2. Entrar com o GitHub. Aparecem «Conta: <nome>» e «Sair».
+2. Entrar com o GitHub. Aparecem «Conta: …» (com o nome da conta) e «Sair».
 3. Em DevTools → Application → Service workers, marcar **Offline**. Comunicar um buraco. Fica «⏳ Por enviar», com «Conta GitHub» ao lado da categoria.
 4. Esperar mais de 2 minutos, até a sessão expirar. Desmarcar **Offline** e carregar em «Sincronizar».
 5. Aparece a mensagem e «Entrar de novo», e a pendente continua «Por enviar».
@@ -1430,14 +1449,14 @@ Para repetir:
 
 O que mudou nesta versão e se vê nos cenários:
 
-- o cabeçalho tem «Entrar com GitHub» (ou «Conta: <nome>» e «Sair»), e cada comunicação da lista mostra «Sem conta» ou «Conta GitHub»;
+- o cabeçalho tem «Entrar com GitHub» (ou «Conta: …», com o nome da conta, e «Sair»), e cada comunicação da lista mostra «Sem conta» ou «Conta GitHub»;
 - a cache da interface passou a `interface-v2`, para os browsers que tinham a versão anterior receberem os ficheiros novos. O `activate` apaga a `interface-v1`;
 - o service worker deixou de responder aos pedidos a `/v1/`: passam direto à rede, como antes, e assim as navegações da entrada no GitHub (`302` para outro site) não passam pelo service worker;
 - um `401` passou a ser tratado como sessão expirada.
 
 Observado no Chrome com esta versão: a página abre sem erros na consola e fica controlada pelo service worker. Comunicar com e sem conta dá «Criada». Em Cache Storage só há a `interface-v2`, sem nenhum URL `/v1/`.
 
-Os cenários foram repetidos a 14/12/2026 no Chrome 158, numa base vazia e por esta ordem: (a), (b), (d), (e), (f), (h) e (i). O (c) e o (g) são no Firefox e ficam para o fim, para não mudarem os números dos outros. Os passos abaixo servem para os repetir. Os números das ocorrências são os que aparecem quando se começa com a base vazia e se segue esta ordem. As capturas que mudaram (todas as que mostram a lista, que agora tem a identidade de cada comunicação) foram substituídas em `capturas/`.
+Os cenários foram repetidos a 14/12/2026 no Chrome 158, numa base vazia e por esta ordem: (a), (b), (d), (e), (f), (h) e (i). O (c) e o (g) são no Firefox (162) e foram feitos no fim, na mesma base, para não mudarem os números dos outros. Os passos abaixo servem para os repetir. Os números das ocorrências são os que aparecem quando se começa com a base vazia e se segue esta ordem. As capturas que mudaram (todas as que mostram a lista, que agora tem a identidade de cada comunicação) foram substituídas em `capturas/`.
 
 #### Preparação
 
@@ -1552,6 +1571,7 @@ Observado: apareceu só a candidata n.º 1, a 10 m. Depois de «É outra», fico
    ```
 
    Com esta opção, o servidor grava cada comunicação, mas fecha a ligação sem responder à primeira tentativa de cada `Idempotency-Key`.
+
 2. Abrir `chrome://inspect/#service-workers` e carregar em «inspect» no `http://localhost:3000/sw.js`. Abre as DevTools do service worker: separador Network.
 3. Na janela A, com rede, comunicar um buraco em 40.28109 / -7.50401, «Buraco do lado oposto da rua, junto ao passeio». Aparecem as candidatas n.º 2 (a 1 m) e n.º 1 (a 10 m). Carregar em «É esta» na n.º 2.
 4. No Network do service worker, o `POST /v1/ocorrencias/2/reforcos` falha sem resposta (`net::ERR_EMPTY_RESPONSE`), e a pendente fica «⏳ Por enviar (1 tentativa)». Se continuar «Por enviar», carregar em «Sincronizar».
@@ -1635,9 +1655,11 @@ O Firefox é outro browser, por isso é outro cidadão. Não tem Background Sync
 3. Aparece a candidata «Ocorrência n.º 1 · buraco», «A 4 m · 2 comunicação(ões)», com a fotografia do (a). Carregar em «É esta».
 4. Resultado: «✓ Juntada à n.º 1 (3 comunicações)», com «Sem conta».
 
-Observado no sprint E2-03, no Firefox 161: ver o critério 10. O cartão da candidata não mudou nesta versão, por isso a captura `capturas/c-candidata.png` continua válida.
+Observado no Firefox 162: `'SyncManager' in window` deu `false`. Apareceu só a candidata n.º 1, «A 4 m · 2 comunicação(ões)», com a fotografia do (a). Depois de «É esta», ficou «✓ Juntada à n.º 1 (3 comunicações)», com «Sem conta».
 
-> **Por repetir:** este cenário no Firefox com esta versão (o Firefox não está instalado no computador onde se repetiram os outros). Registar aqui o resultado e substituir `capturas/c-e-esta.png`, porque a lista passou a mostrar «Sem conta».
+![(c) No Firefox, a candidata n.º 1](capturas/c-firefox-candidata.png)
+
+![(c) Depois de «É esta»: «Juntada à n.º 1 (3 comunicações)»](capturas/c-firefox-e-esta.png)
 
 #### (g) No Firefox, três `503` seguidos: novas tentativas com backoff
 
@@ -1651,9 +1673,19 @@ Observado no sprint E2-03, no Firefox 161: ver o critério 10. O cartão da cand
 3. Resultado: na consola aparecem três linhas `[Plano B] Tentativa falhada (n). Próxima tentativa em … ms.`, com esperas perto de 1 s, 2 s e 4 s (variam entre 70 % e 130 %). A lista mostra «⏳ Por enviar» com 1, 2 e 3 tentativas e, à 4.ª, «✓ Criada — n.º 6».
 4. Ctrl+C e arrancar outra vez o servidor sem a simulação.
 
-Observado no sprint E2-03, no Firefox 161: ver o critério 9.
+Observado no Firefox 162, na consola:
 
-> **Por repetir:** este cenário no Firefox com esta versão. Registar aqui o resultado e substituir `capturas/g-tentativas.png` e `capturas/g-criada.png`, porque a lista passou a mostrar «Sem conta».
+```text
+[Plano B] Tentativa falhada (1). Próxima tentativa em 952 ms.
+[Plano B] Tentativa falhada (2). Próxima tentativa em 2431 ms.
+[Plano B] Tentativa falhada (3). Próxima tentativa em 4537 ms.
+```
+
+São 95 %, 122 % e 113 % de 1 s, 2 s e 4 s, dentro da variação de 70 % a 130 % do passo 17. A lista mostrou «⏳ Por enviar» com 1, 2 e 3 tentativas e, à 4.ª, «✓ Criada — n.º 6», com «Sem conta».
+
+![(g) Por enviar com 2 tentativas](capturas/g-tentativas.png)
+
+![(g) Criada à 4.ª tentativa](capturas/g-criada.png)
 
 #### Tabela de gatilhos
 
@@ -1683,9 +1715,15 @@ Sem armazenamento persistente, o browser pode apagar o IndexedDB e a cache da ap
 
 Observado no Chrome 158, em três perfis (o dos ensaios da 4.6 e os dois dos cenários), sem a aplicação instalada: a consola mostrou `[Armazenamento] navigator.storage.persist(): false` e o rodapé «Armazenamento: não persistente (o browser pode apagá-lo se faltar espaço)».
 
+Observado no Firefox 162, num perfil sem dados deste site:
+
+- enquanto a pergunta não tem resposta, `persist()` fica à espera e o rodapé mostra «Armazenamento: a verificar…»;
+- com «Permitir», a consola mostrou `[Armazenamento] navigator.storage.persist(): true` e o rodapé «Armazenamento: persistente (o browser não o apaga sozinho)»;
+- com «Bloquear», deu `false` e o rodapé mostrou «não persistente (o browser pode apagá-lo se faltar espaço)».
+
 Como ver no Firefox: abrir `http://localhost:3000` num perfil sem dados deste site e responder à pergunta que aparece junto à barra de endereço. O resultado fica no rodapé e na consola (F12 → Consola).
 
-> **Por registar:** o resultado no Firefox (o Firefox não está instalado no computador onde se fizeram os outros ensaios).
+Mesmo com `true`, não fica resolvido: o browser pode recusar (como o Chrome acima), o cidadão pode apagar os dados do site ou desinstalar a aplicação, e o telemóvel pode perder-se. `persist()` só impede que o browser apague os dados sozinho quando falta espaço. Uma pendente só fica a salvo quando chega ao servidor.
 
 ### Consolidação · Acessibilidade
 
@@ -1816,47 +1854,7 @@ Deve responder `201 Created`, com `Location: /v1/ocorrencias/1` e `"resultado":"
 
 ## Entrega
 
-**Vídeo.** Até 3 minutos, com os cenários (b), (d) e (f). Os passos e os resultados esperados estão em «Consolidação · Cenários (a) a (i) com a versão a entregar». Aqui fica a ordem para caberem em 3 minutos. A ocorrência do (f) é criada antes de gravar, e por isso os números são diferentes dos da consolidação.
-
-Antes de gravar:
-
-1. No Git Bash, na pasta `servidor`, arrancar o servidor com uma base vazia:
-
-   ```bash
-   MONGODB_URI=mongodb://127.0.0.1:27017/reporta-video node --env-file=.env servidor.js
-   ```
-
-2. Noutro Git Bash, criar as variáveis `U` e `J` da preparação e a ocorrência que vai ser reforçada no (f), de outro cidadão. Fica a n.º 1:
-
-   ```bash
-   curl -si -X POST $U/v1/ocorrencias -H "$J" -H "X-Cidadao: 33333333-3333-4333-8333-333333333333" -H "Idempotency-Key: eeeeeeee-0000-4000-8000-000000000001" -d '{"categoria":"buraco","descricao":"Buraco junto a passadeira","localizacao":{"lat":40.2820,"lng":-7.5050,"precisao":5}}'
-   ```
-
-3. Abrir as janelas A e B do Chrome lado a lado em `http://localhost:3000`, as duas sem conta e com as DevTools abertas (F12).
-4. Copiar o identificador do rodapé da janela A e guardá-lo no Git Bash: `D=<identificador do dispositivo>`.
-5. Ter à mão uma imagem para a fotografia.
-
-A gravar: Win+Shift+R abre a gravação de ecrã da Ferramenta de Recorte. Escolher a zona do ecrã e carregar em «Iniciar»; no fim, «Parar» e guardar o MP4.
-
-1. **(b), cerca de 1 minuto.**
-   1. Na janela A, tirar a rede (Network → «Offline» e Application → Service workers → «Offline») e recarregar: a aplicação abre sem rede.
-   2. Comunicar um buraco em 40.281 / -7.504, com fotografia. Fica «⏳ Por enviar (0 tentativas)».
-   3. Ctrl+T e fechar o separador da aplicação.
-   4. No Git Bash: `curl -s "$U/v1/ocorrencias/alteracoes?desde=0" -H "X-Cidadao: $D"`. A n.º 2 já está no servidor.
-   5. Abrir a aplicação outra vez: «✓ Criada — n.º 2».
-2. **(d), cerca de 45 segundos.**
-   1. Na janela B, tirar a rede e comunicar um buraco em 40.28102 / -7.50402. Fica «⏳ Por enviar».
-   2. Devolver a rede: «✓ Juntada à n.º 2 (2 comunicações)».
-3. **(f), cerca de 1 minuto.**
-   1. No terminal do servidor, Ctrl+C e `MONGODB_URI=mongodb://127.0.0.1:27017/reporta-video SIMULAR_PERDA_RESPOSTA=1 node --env-file=.env servidor.js`.
-   2. Abrir `chrome://inspect/#service-workers`, carregar em «inspect» no `sw.js` de `localhost:3000` e abrir o separador Network.
-   3. Na janela A, comunicar um buraco em 40.28201 / -7.505 e carregar em «É esta» na candidata n.º 1.
-   4. A 1.ª tentativa do `POST /v1/ocorrencias/1/reforcos` falha sem resposta. Carregar em «Sincronizar» até ficar «✓ Juntada à n.º 1 (2 comunicações)».
-   5. No Network, abrir a última tentativa: `201`, a mesma `Idempotency-Key` da 1.ª e `Idempotent-Replayed: true`.
-
-Depois de gravar, carregar o vídeo no YouTube como «Não listado» (ou no Google Drive ou no OneDrive, com partilha por ligação) e pôr a ligação aqui.
-
-> **Por preencher:** a ligação para o vídeo.
+**Vídeo.** Até 3 minutos, com os cenários (b), (d) e (f) da 4.7. Os passos e os comandos de cada um estão em «Consolidação · Cenários (a) a (i) com a versão a entregar».
 
 **Ensaio num clone limpo.** No PowerShell, numa pasta fora do repositório:
 
@@ -1871,12 +1869,3 @@ node --env-file=.env servidor.js
 ```
 
 O `MONGODB_URI` definido no terminal ganha ao do `.env`. Assim o T1 corre numa base vazia e dá o id 1. Depois, correr o T1 do passo 4 de «Arranque do zero».
-
-Observado num clone limpo da branch `Sprint-E2-04`: o clone não tem `.env` nem `node_modules`. O `npm install` instalou as três dependências (`express`, `jsonwebtoken` e `mongoose`), e o servidor arrancou com «Ligação ao MongoDB estabelecida.» e «Reporta disponível em http://localhost:3000/». O T1 respondeu `201 Created`, com `Location: /v1/ocorrencias/1` e `"resultado":"criada"`.
-
-**Tag.** No commit a entregar:
-
-```bash
-git tag entrega-final
-git push origin entrega-final
-```
