@@ -23,6 +23,9 @@
 | `GET /v1/ocorrencias/alteracoes`                           | `no-store`              | Service worker, depois de enviar a fila        | Exige ligação para receber alterações novas.                                   | Sim, incluindo com o mesmo cursor.                            |
 | `GET /v1/ocorrencias/{id}/fotografia`                      | `no-store`              | Página, ao abrir uma ocorrência com fotografia | Exige ligação.                                                                 | Sim                                                           |
 | `PATCH /v1/admin/ocorrencias/{id}`                         | `no-store`              | Administrador                                  | Exige ligação.                                                                 | Sim. Repetir o mesmo estado não volta a alterar a ocorrência. |
+| `GET /v1/auth/github/inicio` e `/retorno`                  | `no-store`              | Browser, ao navegar em «Entrar com GitHub»     | Exige ligação. Sem rede, a página avisa e não navega.                          | Não. Cada entrada tem `state` e `code_verifier` novos.        |
+| `GET /v1/sessao`                                           | `no-store`              | Página, ao arrancar e quando a rede volta      | A página usa a última sessão guardada em `meta`.                               | Sim                                                           |
+| `DELETE /v1/sessao`                                        | `no-store`              | Página, em «Sair»                              | Exige ligação. Sem rede, a página avisa e a sessão continua.                   | Sim                                                           |
 
 ### Antes de avançar
 
@@ -380,7 +383,7 @@ $ node -e "console.log(Object.keys(require('./package.json').dependencies))"
 Os `curl` correm no Git Bash, na pasta `servidor` (no PowerShell o `curl` é outro comando e o JSON não chega bem ao servidor). **Antes dos `curl`, correr isto no terminal onde vão ser feitos** (as variáveis só existem nesse terminal; num terminal novo é preciso correr outra vez):
 
 ```bash
-cd /c/Prejetos/AI3/RuaViva/servidor
+cd servidor   # a partir da raiz do repositório
 U=http://localhost:3000
 A=11111111-1111-4111-8111-111111111111
 B=22222222-2222-4222-8222-222222222222
@@ -778,7 +781,7 @@ Arrancar o servidor com a simulação (Git Bash; se já estiver ligado, Ctrl+C p
 Comando:
 
 ```bash
-cd /c/Prejetos/AI3/RuaViva/servidor
+cd servidor   # a partir da raiz do repositório
 SIMULAR_503=3 node --env-file=.env servidor.js
 ```
 
@@ -851,7 +854,7 @@ Arrancar o servidor (Git Bash; Ctrl+C primeiro se já estiver ligado):
 Comando:
 
 ```bash
-cd /c/Prejetos/AI3/RuaViva/servidor
+cd servidor   # a partir da raiz do repositório
 SIMULAR_PERDA_RESPOSTA=1 SIMULAR_503=2 node --env-file=.env servidor.js
 ```
 
@@ -1019,13 +1022,559 @@ Os cenários (a) a (i) estão nos critérios 6 a 15. A tabela de gatilhos:
 | `503` do servidor                                | o Chrome repete mais tarde (ou a página aos 30 s) | a página repete com 1 s, 2 s, 4 s…          | service worker  | nada muda; a pendente fica          |
 | `410` num reforço                                | igual                                             | igual                                       | service worker  | nada muda; a pendente fica com erro |
 
-## Arranque local
+## Sprint E2-04 · Entrada com o GitHub (4.6), consolidação e entrega
 
-É preciso um servidor MongoDB acessível no endereço de `MONGODB_URI` (por omissão, `mongodb://127.0.0.1:27017/reporta`). No PowerShell, a partir da raiz do repositório:
+O cidadão continua a poder comunicar e reforçar sem conta, com o UUID do dispositivo em `X-Cidadao`, e agora também pode entrar com o GitHub. Com conta, o servidor faz de intermediário (backend for frontend): troca o código pelo token do GitHub, lê o identificador da conta e cria a sua própria sessão num cookie. O token do GitHub não sai do servidor.
+
+As dependências passaram a ser `express`, `mongoose` e `jsonwebtoken`, esta só para assinar e verificar a sessão. Os pedidos ao GitHub usam o `fetch` do Node e os valores aleatórios usam o módulo `crypto`. Não usamos Passport nem openid-client. Os cookies são lidos à mão (`lerCookies` no `servidor.js`), porque o `cookie-parser` seria mais uma dependência.
+
+Os `curl` desta secção correm no Git Bash, na pasta `servidor`, com as variáveis do início da secção do sprint E2-03 (`U`, `A`, `B`, `C`, `J` e `T`). As respostas têm os cabeçalhos que interessam e o corpo cortado com `…` quando é longo.
+
+### 4.6 · Fornecedor e configuração
+
+O fornecedor é o GitHub. Para o configurar:
+
+1. No GitHub, abrir Settings → Developer settings → OAuth Apps → New OAuth App.
+2. Preencher:
+   - Application name: `Reporta`;
+   - Homepage URL: `http://localhost:3000`;
+   - Authorization callback URL: `http://localhost:3000/v1/auth/github/retorno`.
+3. Carregar em «Register application». Copiar o Client ID. Em «Generate a new client secret», copiar o segredo, que só aparece uma vez.
+4. Preencher no `servidor/.env` (feito a partir do `.env.exemplo`):
+
+| Variável              | Valor                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `OAUTH_CLIENT_ID`     | o Client ID da OAuth App                                                                                                    |
+| `OAUTH_CLIENT_SECRET` | o segredo do passo 3                                                                                                        |
+| `OAUTH_URL_RETORNO`   | `http://localhost:3000/v1/auth/github/retorno`, igual ao Authorization callback URL (o GitHub recusa outro)                 |
+| `SESSAO_SEGREDO`      | um valor aleatório e longo, por exemplo o que dá `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `SESSAO_MINUTOS`      | a duração da sessão, em minutos (`10080` são 7 dias; no ensaio da sessão expirada usámos `2`)                               |
+
+5. Reiniciar o servidor e abrir `http://localhost:3000`. Não usar `http://127.0.0.1:3000`. Os cookies são guardados por nome de anfitrião e o GitHub devolve o browser a `localhost`, por isso o cookie temporário criado em `127.0.0.1` não chegava ao retorno e a entrada dava `400`.
+
+Sem as quatro primeiras variáveis, a aplicação funciona só sem conta. «Entrar com GitHub» volta à página com a mensagem «A entrada com conta não está configurada neste servidor.» (`/?entrada=indisponivel`).
+
+Não pedimos nenhum `scope`. Sem `scope`, o GitHub só dá acesso aos dados públicos da conta, e só precisamos do identificador numérico (`id`) e do nome.
+
+Os cookies têm `Secure` e funcionam em `http://localhost` porque o Chrome e o Firefox tratam `localhost` como origem segura. Fora de `localhost` é preciso HTTPS.
+
+### 4.6 · Fluxo Authorization Code com PKCE
+
+1. «Entrar com GitHub» é uma ligação normal para `/v1/auth/github/inicio`. O browser navega (não é um `fetch`) e o service worker não interfere, porque deixa passar tudo o que começa por `/v1/`.
+2. Em `inicio`, o servidor gera com `crypto.randomBytes` o `state` (16 bytes) e o `code_verifier` (32 bytes, 43 caracteres em base64url). Calcula `code_challenge = BASE64URL(SHA-256(code_verifier))`.
+   - Guarda `state.code_verifier` no cookie `oauth` (HttpOnly, Secure, SameSite=Lax, `Path=/v1/auth`, 10 minutos).
+   - Responde `302` para `https://github.com/login/oauth/authorize` com `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` e `code_challenge_method=S256`.
+   - O `code_verifier` não vai para o GitHub; só vai o hash.
+3. O GitHub pede ao cidadão que autorize. Depois devolve o browser a `/v1/auth/github/retorno?code=…&state=…`, ou a `?error=access_denied&state=…` se o cidadão recusar.
+4. Em `retorno`, o servidor apaga logo o cookie `oauth`, que só serve para uma tentativa, e compara o `state` da query com o do cookie.
+   - Se faltar um dos dois ou forem diferentes, responde `400 STATE_INVALIDO` e não cria sessão.
+   - Com `error=access_denied`, volta a `/?entrada=recusada` e a página mostra «A entrada com o GitHub foi cancelada. Pode continuar a comunicar sem conta.».
+   - Outros erros vão para `/?entrada=falhou`. Nenhum destes casos dá `500`.
+5. Com o `state` certo, o servidor faz `POST https://github.com/login/oauth/access_token` com `client_id`, `client_secret`, `code`, `redirect_uri` e `code_verifier`. O GitHub só devolve o token se `SHA-256(code_verifier)` for igual ao `code_challenge` do passo 2.
+   - Com o token, o servidor pede `GET https://api.github.com/user` e fica com o `id` e o nome.
+   - O token só existe dentro da função `obterContaDoFornecedor`: não é guardado nem enviado ao browser.
+6. O servidor cria o cookie `sessao` (HttpOnly, Secure, SameSite=Lax, `Path=/`) com um JWT assinado com `SESSAO_SEGREDO` (HS256). O JWT tem `sub: "github:<id>"`, o fornecedor, o nome e a expiração (`exp`).
+   - Responde `302` para `/`.
+   - A página arranca de novo, pede `GET /v1/sessao` e pede o `sync`.
+
+### 4.6 · O que `state` e `code_verifier` evitam
+
+**`state`: entrada forjada (CSRF no retorno).** Sem `state`, um atacante podia começar uma entrada com a sua conta do GitHub, parar antes do retorno e levar a vítima a abrir `…/retorno?code=<código do atacante>`, por exemplo com uma ligação noutro site. A vítima ficava com sessão na conta do atacante sem dar por isso. As comunicações seguintes, com fotografias e localização, ficavam nessa conta, onde o atacante as via.
+
+Com `state`, o retorno só é aceite se trouxer o mesmo valor que está no cookie `oauth` do browser que começou a entrada. O browser da vítima não tem esse cookie e a resposta é `400`.
+
+**`code_verifier`: código intercetado.** O código vai no URL do retorno, por isso pode ficar no histórico do browser ou nos registos de um proxy, ou ser apanhado por outra aplicação. Quem o tiver não consegue trocá-lo pelo token sem o `code_verifier`, que nunca saiu do servidor. O GitHub só recebeu o `code_challenge`, e do hash não se chega ao valor original.
+
+**Porquê `SameSite=Lax` e não `Strict`.** O regresso do GitHub é uma navegação vinda de outro site. Com `Strict`, o browser não enviava o cookie `oauth` no retorno e todas as entradas davam `400`. `Lax` envia os cookies nas navegações `GET` de topo, mas não nos `POST` nem nos `fetch` vindos de outros sites, por isso outro site não consegue comunicar nem reforçar em nome da conta.
+
+### 4.6 · Identidade no servidor
+
+`exigirCidadao` identifica o cidadão por esta ordem:
+
+1. cookie `sessao` com um JWT válido → a conta (`github:<id>`);
+2. sem cookie `sessao` → `X-Cidadao`, como antes;
+3. cookie `sessao` com a assinatura errada ou expirado → `401 SESSAO_INVALIDA`.
+
+A conta fica onde antes ficava o UUID: na lista `cidadaos` da `Ocorrencia` e no campo `cidadao` da `ChaveIdempotencia`. Assim, os reforços, o `ja-comunicada` e as chaves de idempotência passam a contar por conta. `GET /v1/ocorrencias/alteracoes` devolve à conta o que ela comunicou ou reforçou em qualquer dispositivo. Os modelos não mudaram, porque o cidadão já era um texto.
+
+**Início da entrada** (com `OAUTH_CLIENT_ID` e `OAUTH_CLIENT_SECRET` preenchidos; no resultado, o `client_id` aparece como `<OAUTH_CLIENT_ID>`)
+
+Comando:
+
+```bash
+curl -si $U/v1/auth/github/inicio
+```
+
+Resultado:
+
+```text
+HTTP/1.1 302 Found
+Set-Cookie: oauth=Qo8-GPoaD5upCqF3PnEmgA.wwiMnjJp_003yEymzDSxIgErfTvGXw1EalX6pnU-oN8; Max-Age=600; Path=/v1/auth; Expires=…; HttpOnly; Secure; SameSite=Lax
+Cache-Control: no-store
+Location: https://github.com/login/oauth/authorize?response_type=code&client_id=<OAUTH_CLIENT_ID>&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fv1%2Fauth%2Fgithub%2Fretorno&state=Qo8-GPoaD5upCqF3PnEmgA&code_challenge=N7UcVNgy-k2d75D9XEM8w2U3ImYqFTZVzdFKHLWGrcM&code_challenge_method=S256
+```
+
+O cookie tem `state.code_verifier`. Para confirmar que o `code_challenge` é o SHA-256 do `code_verifier` (o valor depois do ponto):
+
+Comando:
+
+```bash
+node -e "console.log(require('crypto').createHash('sha256').update('wwiMnjJp_003yEymzDSxIgErfTvGXw1EalX6pnU-oN8').digest('base64url'))"
+```
+
+Resultado:
+
+```text
+N7UcVNgy-k2d75D9XEM8w2U3ImYqFTZVzdFKHLWGrcM
+```
+
+**Retorno sem o cookie (como num browser que não começou a entrada) e com o `state` alterado**
+
+Comando:
+
+```bash
+O='Qo8-GPoaD5upCqF3PnEmgA.wwiMnjJp_003yEymzDSxIgErfTvGXw1EalX6pnU-oN8'   # valor do cookie oauth acima
+curl -si "$U/v1/auth/github/retorno?code=abc&state=Qo8-GPoaD5upCqF3PnEmgA"
+curl -si "$U/v1/auth/github/retorno?code=abc&state=outro" -H "Cookie: oauth=$O"
+```
+
+Resultado (igual nos dois):
+
+```text
+HTTP/1.1 400 Bad Request
+Set-Cookie: oauth=; Path=/v1/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax
+Cache-Control: no-store
+{"codigo":"STATE_INVALIDO","mensagem":"O pedido de entrada não é válido ou expirou. Volte a entrar a partir da aplicação."}
+```
+
+Não há `Set-Cookie: sessao=…`, ou seja, não foi criada sessão, e o cookie temporário é apagado.
+
+**Recusa no GitHub**
+
+Comando:
+
+```bash
+curl -si "$U/v1/auth/github/retorno?error=access_denied&state=Qo8-GPoaD5upCqF3PnEmgA" -H "Cookie: oauth=$O"
+```
+
+Resultado:
+
+```text
+HTTP/1.1 302 Found
+Set-Cookie: oauth=; Path=/v1/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax
+Cache-Control: no-store
+Location: /?entrada=recusada
+```
+
+**Sessão**
+
+Para testar com `curl` sem passar pelo GitHub, criámos JWT de ensaio com o mesmo `SESSAO_SEGREDO`, que é o que o servidor faz no passo 6. `S` é uma sessão válida durante 1 hora e `E` uma que expirou há um minuto:
+
+```bash
+S=$(node --env-file=.env -e "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:'github:1001',fornecedor:'github',nome:'Conta de ensaio'},process.env.SESSAO_SEGREDO,{expiresIn:'1h'}))")
+E=$(node --env-file=.env -e "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:'github:1001',fornecedor:'github',nome:'Conta de ensaio',exp:Math.floor(Date.now()/1000)-60},process.env.SESSAO_SEGREDO))")
+```
+
+O que vai no cookie (o JWT é assinado, não cifrado, por isso só leva a conta, o nome e as datas):
+
+Comando:
+
+```bash
+node -e "console.log(JSON.parse(Buffer.from(process.argv[1].split('.')[1],'base64url')))" "$S"
+```
+
+Resultado:
+
+```text
+{ sub: 'github:1001', fornecedor: 'github', nome: 'Conta de ensaio', iat: …, exp: … }
+```
+
+Comando:
+
+```bash
+curl -s $U/v1/sessao
+curl -s $U/v1/sessao -H "Cookie: sessao=$S"
+```
+
+Resultado:
+
+```text
+{"autenticado":false}
+{"autenticado":true,"fornecedor":"github","nome":"Conta de ensaio","conta":"github:1001"}
+```
+
+A resposta tem também `conta`. O dispositivo usa-a para marcar as pendentes criadas com a conta e para o cursor da conta. Está no contrato, no esquema `Sessao`.
+
+Comando (sessão expirada):
+
+```bash
+curl -si $U/v1/sessao -H "Cookie: sessao=$E"
+curl -si -X POST $U/v1/ocorrencias -H "$J" -H "Cookie: sessao=$E" -H "Idempotency-Key: cccccccc-0000-4000-8000-000000000004" -d '{"categoria":"buraco","descricao":"Buraco com a sessao expirada","localizacao":{"lat":40.30,"lng":-7.52,"precisao":5}}'
+```
+
+Resultado:
+
+```text
+HTTP/1.1 200 OK
+Set-Cookie: sessao=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax
+{"autenticado":false}
+
+HTTP/1.1 401 Unauthorized
+{"codigo":"SESSAO_INVALIDA","mensagem":"A sessão expirou ou não é válida. Entre de novo."}
+```
+
+Comando (sair):
+
+```bash
+curl -si -X DELETE $U/v1/sessao -H "Cookie: sessao=$S"
+```
+
+Resultado:
+
+```text
+HTTP/1.1 204 No Content
+Set-Cookie: sessao=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax
+Cache-Control: no-store
+```
+
+Comando:
+
+```bash
+node -e "console.log(Object.keys(require('./package.json').dependencies))"
+```
+
+Resultado:
+
+```text
+[ 'express', 'jsonwebtoken', 'mongoose' ]
+```
+
+### 4.6 · Identidade das pendentes no dispositivo
+
+**Regra.** Cada pendente guarda, no campo `cidadao`, a identidade com que foi criada e é sempre enviada com essa identidade:
+
+- com sessão, a pendente é criada com a conta. Sem rede, serve a última sessão conhecida, que a página guarda na loja `meta` (chave `sessao`) sempre que pede `GET /v1/sessao`;
+- sem sessão, é criada com o UUID do dispositivo;
+- o service worker envia as pendentes anónimas com `X-Cidadao` e `credentials: 'omit'`, para o cookie não ir junto, porque com ele o servidor usaria a conta;
+- envia as da conta só com o cookie de sessão (`credentials: 'same-origin'`), sem `X-Cidadao`.
+
+**Porquê.**
+
+1. **As chaves de idempotência são guardadas por cidadão.** Imagine-se que a primeira tentativa de uma pendente anónima chega ao servidor, mas a resposta perde-se. Se a tentativa seguinte fosse com a conta, o servidor não encontrava a chave dessa conta e tratava o pedido como novo. Encontrava a ocorrência criada pela primeira tentativa, via que a conta ainda não a tinha comunicado e reforçava-a, e o contador subia duas vezes pela mesma comunicação. Com a identidade fixa, todas as tentativas usam a mesma chave do mesmo cidadão.
+2. **A decisão foi tomada sem conta.** Quem comunicou anonimamente não escolheu associar essa comunicação à sua conta. Entrar depois não deve mudar o que já foi decidido.
+3. **Pelo mesmo motivo, as pendentes da conta nunca são enviadas como anónimas.** Depois de «Sair» ou com a sessão expirada, esperam que a mesma conta volte a entrar.
+
+A consequência é que, se a mesma pessoa comunicar o mesmo buraco uma vez sem conta e outra com conta, conta duas vezes. O servidor não tem como saber que são a mesma pessoa.
+
+**Pull.** O service worker faz o pull do dispositivo com `cursor:<uuid>` e, se houver sessão, o da conta com `cursor:<conta>`, ambos em `meta`. A lista mostra, em cada comunicação, «Sem conta» ou «Conta GitHub».
+
+Se uma pendente da conta estiver no início da fila e a sessão atual for de outra conta, o service worker pára como na sessão expirada. A pendente fica à espera que a conta com que foi criada volte a entrar.
+
+Observado no Chrome, com uma sessão de ensaio como a dos `curl` acima, sem passar pelo GitHub:
+
+- a pendente «Banco partido, comunicado antes de entrar», criada sem conta, ficou «⏳ Por enviar», com «Sem conta» ao lado da categoria. Depois de entrar, ficou «✓ Criada — n.º 4», ainda com «Sem conta». A ocorrência aparece nas alterações do UUID do dispositivo e não nas da conta;
+- com conta, as comunicações ficaram «✓ Criada — n.º …», com «Conta GitHub» ao lado da categoria. No IndexedDB, as entradas de `minhas` guardam a identidade de cada uma, e `meta` tem `cursor:<uuid>` e `cursor:github:…`;
+- `document.cookie` deu `""` com a sessão aberta. O cookie `sessao` é HttpOnly e a página não o lê;
+- `meta` → `sessao` tem só `{ autenticado, fornecedor, nome, conta }`. Não há token do GitHub no IndexedDB, na Cache Storage (só ficheiros da interface) nem no `localStorage`, que a aplicação não usa;
+- «Sair» mostrou «Saiu da conta. As comunicações por enviar e o histórico continuam neste dispositivo.», e as pendentes e o histórico ficaram na lista.
+
+> **Por fazer:** repetir com a entrada real no GitHub e confirmar o mesmo.
+
+### 4.6 · Cenário (j): a mesma conta em dois browsers
+
+A ocorrência é criada por outro cidadão (`A`). Depois, a mesma conta reforça-a duas vezes com chaves diferentes, como fariam dois browsers.
+
+Comando:
+
+```bash
+curl -si -X POST $U/v1/ocorrencias -H "$J" -H "X-Cidadao: $A" -H "Idempotency-Key: cccccccc-0000-4000-8000-000000000001" -d '{"categoria":"buraco","descricao":"Buraco na rua do mercado","localizacao":{"lat":40.29,"lng":-7.51,"precisao":5}}'
+curl -si -X POST $U/v1/ocorrencias/3/reforcos -H "$J" -H "Cookie: sessao=$S" -H "Idempotency-Key: cccccccc-0000-4000-8000-000000000002" -d '{}'
+curl -si -X POST $U/v1/ocorrencias/3/reforcos -H "$J" -H "Cookie: sessao=$S" -H "Idempotency-Key: cccccccc-0000-4000-8000-000000000003" -d '{}'
+curl -s "$U/v1/ocorrencias/alteracoes?desde=0" -H "Cookie: sessao=$S"
+```
+
+Resultado:
+
+```text
+HTTP/1.1 201 Created
+{"resultado":"criada","ocorrencia":{"id":3,…,"comunicacoes":1,…}}
+
+HTTP/1.1 201 Created
+{"resultado":"reforcada","ocorrencia":{"id":3,…,"comunicacoes":2,…,"versao":8}}
+
+HTTP/1.1 200 OK
+{"resultado":"ja-comunicada","ocorrencia":{"id":3,…,"comunicacoes":2,…,"versao":8}}
+
+{"alteracoes":[{"id":3,…,"comunicacoes":2,…,"versao":8}],"cursor":9}
+```
+
+O contador subiu uma só vez, e a conta recebe a ocorrência nas alterações em qualquer dispositivo.
+
+Como testar nos browsers:
+
+1. Entrar com a mesma conta do GitHub no Chrome e no Firefox.
+2. Criar um buraco com outro cidadão (o primeiro `curl` acima).
+3. No Chrome, comunicar o mesmo buraco e escolher «É esta». Fica «✓ Juntada à n.º … (2 comunicações)», com «Conta GitHub» ao lado da categoria.
+4. No Firefox, fazer o mesmo. Fica «✓ Já tinha comunicado — n.º … (2 comunicações)».
+5. Fazer `PATCH` da ocorrência para `resolvida` e, sem recarregar, esperar até 30 s. Nos dois browsers a etiqueta passa a «Resolvida».
+
+> **Por fazer:** captura dos dois browsers lado a lado no passo 4 e no passo 5.
+
+### 4.6 · Sessão expirada com pendentes na fila
+
+Com um `401`, ou com uma pendente da conta sem sessão dessa conta, o service worker:
+
+- pára a sincronização sem erro: o evento `sync` termina bem, por isso o Chrome não o volta a tentar;
+- não apaga nem marca nenhuma pendente;
+- avisa as páginas abertas com `{ tipo: 'sessao-expirada' }`.
+
+A página não faz backoff. Mostra «A sessão terminou e há comunicações da conta por enviar. Entre de novo para as enviar; nada foi apagado.» e a ligação passa a «Entrar de novo». Depois da nova entrada, o retorno do GitHub recarrega a página e o arranque chama `pedirSync()`.
+
+Como testar:
+
+1. Arrancar o servidor com uma sessão de 2 minutos: `SESSAO_MINUTOS=2 node --env-file=.env servidor.js`.
+2. Entrar com o GitHub. Aparecem «Conta: <nome>» e «Sair».
+3. Em DevTools → Application → Service workers, marcar **Offline**. Comunicar um buraco. Fica «⏳ Por enviar», com «Conta GitHub» ao lado da categoria.
+4. Esperar mais de 2 minutos, até a sessão expirar. Desmarcar **Offline** e carregar em «Sincronizar».
+5. Aparece a mensagem e «Entrar de novo», e a pendente continua «Por enviar».
+6. Carregar em «Entrar de novo». Como a aplicação já está autorizada, o GitHub volta logo e a pendente fica «Criada — n.º …».
+
+O pedido dá `401`: `SESSAO_INVALIDA` se o cookie ainda lá estiver, ou `CIDADAO_EM_FALTA` se o browser já o tiver apagado (o `Max-Age` do cookie é igual à duração da sessão).
+
+Observado no Chrome, com uma sessão de ensaio a que trocámos o cookie por um expirado:
+
+- a pendente ficou na lista e o servidor não a recebeu;
+- apareceu «Entrar de novo»;
+- `getTags()` do `SyncManager` deu `[]`, ou seja, não ficou nenhum `sync` à espera de nova tentativa;
+- depois da nova entrada, a pendente ficou «Criada» e, no servidor, a descrição aparece numa só ocorrência, com 1 comunicação.
+
+> **Por fazer:** repetir com a entrada real e `SESSAO_MINUTOS=2`, e tirar captura do passo 5 e do passo 6.
+
+### 4.6 · Capturas do pedido ao GitHub e do cookie de sessão
+
+> **Por fazer:**
+>
+> - DevTools → Network, com «Preserve log»: o pedido a `/v1/auth/github/inicio` com o `302` e o `Location` com `state`, `code_challenge` e `code_challenge_method=S256`;
+> - DevTools → Application → Cookies → `http://localhost:3000`: o cookie `sessao` com HttpOnly, Secure e SameSite `Lax`;
+> - consola: `document.cookie` a dar `""`.
+
+### Consolidação · Contrato
+
+O `reporta.openapi.yaml` continua na versão 1.0.0 e foi revisto contra o servidor final:
+
+- saíram as respostas `501` e o componente `NaoImplementado`, que eram do sprint inicial;
+- o exemplo do esquema `Erro` passou a ser um erro que existe (`OCORRENCIA_INEXISTENTE`);
+- entrou o esquema de segurança `sessao` (cookie). Nas três operações protegidas (`POST /v1/ocorrencias`, `POST /v1/ocorrencias/{id}/reforcos` e `GET /v1/ocorrencias/alteracoes`) é uma alternativa a `cidadao` (`X-Cidadao`);
+- a resposta `401` dessas operações passou a descrever também `SESSAO_INVALIDA`;
+- entraram as operações `GET /v1/auth/github/inicio` (`302`), `GET /v1/auth/github/retorno` (`302`; `400` com o `state` inválido), `GET /v1/sessao` (`200` com o esquema `Sessao`) e `DELETE /v1/sessao` (`204`);
+- o `400` do `PATCH` de administração, acrescentado no sprint anterior, mantém-se.
+
+> **Por fazer:** colar o ficheiro em https://editor.swagger.io e confirmar que não aparecem erros.
+
+### Consolidação · T1 a T7 com o servidor final
+
+Os mesmos comandos do critério 2 do sprint E2-03, com o servidor final (MongoDB e `jsonwebtoken`), numa base vazia:
+
+| Teste                        | Resposta                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| T1                           | `201`, `criada`, id 1, `comunicacoes` 1, `versao` 1                        |
+| T2                           | `200`, `reforcada`, id 1, `comunicacoes` 2, `versao` 2                     |
+| T3                           | `200`, `ja-comunicada`, `comunicacoes` 2                                   |
+| T4                           | `201`, `criada`, id 2 (`semaforo`), `versao` 4                             |
+| T5, mesma chave e corpo      | `200`, `Idempotent-Replayed: true`, `reforcada`, `comunicacoes` 2          |
+| T5, mesma chave, outro corpo | `409 CONFLITO_IDEMPOTENCIA`                                                |
+| T6, `PATCH`                  | `200`, `resolvida`, `versao` 5                                             |
+| T6, reforço                  | `410 OCORRENCIA_RESOLVIDA`                                                 |
+| T7, `desde=0`                | `{"alteracoes":[{"id":1,…,"estado":"resolvida",…,"versao":5}],"cursor":6}` |
+| T7, `desde=6`                | `{"alteracoes":[],"cursor":6}`                                             |
+
+São os resultados do sprint anterior. Depois de reiniciar o servidor com a mesma base, a ocorrência 1 continua lá e a repetição do T2 continua a responder `200` com `Idempotent-Replayed: true`.
+
+### Consolidação · Cenários (a) a (i) e tabela de gatilhos
+
+O que mudou nesta versão e se vê nos cenários:
+
+- o cabeçalho tem «Entrar com GitHub» (ou «Conta: <nome>» e «Sair»), e cada comunicação da lista mostra «Sem conta» ou «Conta GitHub»;
+- a cache da interface passou a `interface-v2`, para os browsers que tinham a versão anterior receberem os ficheiros novos. O `activate` apaga a `interface-v1`;
+- o service worker deixou de responder aos pedidos a `/v1/`: passam direto à rede, como antes, e assim as navegações da entrada no GitHub (`302` para outro site) não passam pelo service worker;
+- um `401` passou a ser tratado como sessão expirada.
+
+Observado no Chrome com esta versão: a página abre sem erros na consola e fica controlada pelo service worker. Comunicar com e sem conta dá «Criada». Em Cache Storage só há a `interface-v2`, sem nenhum URL `/v1/`.
+
+> **Por fazer:** repetir os cenários (a) a (i) no Chrome e no Firefox com esta versão, confirmar os resultados dos critérios 6 a 15 do sprint E2-03 e substituir as capturas em `capturas/` (todas mostram a lista, que agora tem a identidade de cada comunicação).
+
+Tabela de gatilhos com a versão a entregar:
+
+| Gatilho                                          | Chrome                                                                                                                       | Firefox                                     | Quem sincroniza | Resultado no servidor                        |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------- | -------------------------------------------- |
+| comunicação com rede, sem semelhantes            | evento `sync`                                                                                                                | mensagem ao service worker                  | service worker  | `201` criada                                 |
+| comunicação com rede, «É esta»                   | evento `sync`                                                                                                                | mensagem ao service worker                  | service worker  | `201` reforçada                              |
+| comunicação sem rede, com semelhante no servidor | o `sync` espera pela rede                                                                                                    | volta a tentar quando há rede (`online`)    | service worker  | `200` reforçada, «Juntada à n.º …»           |
+| a rede volta com a aplicação fechada             | o browser dispara o `sync` sozinho                                                                                           | não envia; só quando a aplicação for aberta | service worker  | `201` ou `200`                               |
+| `503` ou falha de rede a meio do envio           | o Chrome volta a disparar o `sync` minutos depois; pedir outro com a mesma etiqueta não o antecipa; «Sincronizar» envia logo | a página repete com 1 s, 2 s, 4 s…          | service worker  | nada muda; a pendente fica                   |
+| `410` num reforço                                | igual                                                                                                                        | igual                                       | service worker  | nada muda; a pendente fica com erro          |
+| sessão expirada com pendentes da conta           | o `sync` termina sem erro e não é repetido                                                                                   | sem backoff                                 | service worker  | `401`; nada muda; a página pede nova entrada |
+| nova entrada com o GitHub                        | a página pede o `sync` ao arrancar                                                                                           | mensagem ao service worker ao arrancar      | service worker  | `201` ou `200`, uma vez por pendente         |
+
+A linha do `503` corrige a do sprint anterior. Nos ensaios desta versão vimos que, depois de um `sync` falhado, o Chrome guarda a etiqueta para mais tarde, e o pedido de 30 em 30 s da página (que volta a registar a mesma etiqueta) não o faz correr mais cedo. Só a mensagem direta do botão «Sincronizar» envia logo.
+
+### Consolidação · `navigator.storage.persist()`
+
+No arranque, a página chama `navigator.storage.persisted()` e, se der `false`, `navigator.storage.persist()`. O resultado aparece na consola (`[Armazenamento] navigator.storage.persist(): …`) e no rodapé («Armazenamento: persistente» ou «não persistente»).
+
+Sem armazenamento persistente, o browser pode apagar o IndexedDB e a cache da aplicação quando falta espaço. Isso inclui as pendentes que ainda não foram enviadas.
+
+- Chrome: não pergunta nada ao utilizador. Dá `true` ou `false` conforme o uso do site (por exemplo, se a aplicação estiver instalada ou nos marcadores). Num perfil novo, sem a aplicação instalada, deu `false`.
+- Firefox: pergunta ao utilizador se o site pode guardar dados de forma persistente, e o resultado depende da resposta.
+
+> **Por fazer:** registar o resultado no Chrome com a aplicação instalada e no Firefox depois de responder à pergunta.
+
+### Consolidação · Acessibilidade
+
+- Todos os campos do formulário têm `<label>`. A latitude e a longitude ficam dentro do próprio `<label>`.
+- Os estados não dependem só da cor: cada um tem um símbolo e texto («⏳ Por enviar», «✓ Criada — n.º …», «✓ Juntada à n.º …», «✕ Erro: …»), e a identidade aparece escrita («Sem conta», «Conta GitHub»).
+- O foco passou a ser bem visível em ligações, botões, campos e mapa (`:focus-visible` com um contorno de 3 px).
+- O mapa tinha `aria-label` num `div` sem papel, que os leitores de ecrã ignoram. Ganhou `role="region"`.
+- As mensagens de estado usam `role="status"` ou `aria-live`, para serem lidas quando mudam.
+- O formulário usa-se só com o teclado (Tab e Enter). No mapa, as setas e as teclas + e − do Leaflet deslocam e aproximam, e a localização também se pode escrever nos campos de latitude e longitude.
+
+> **Por fazer:** correr o Lighthouse (DevTools → Lighthouse → Accessibility, modo Mobile), corrigir o que apontar e registar a pontuação.
+
+## 4.8 · Reflexão
+
+**Semáforos no mesmo cruzamento.** No nosso caso o raio do `semaforo` é 30 m (ver «Categorias e raios»), mas o problema é o mesmo: num cruzamento, todos os semáforos ficam dentro do raio. No T4, o que separou duas ocorrências no mesmo ponto foi só a categoria.
+
+Há informação que o telemóvel já tem e que não pede trabalho ao cidadão:
+
+- a direção para onde a câmara aponta quando tira a fotografia (bússola, `DeviceOrientationEvent`). Quem fotografa o semáforo avariado da entrada norte e quem fotografa o apagado da entrada oeste apontam em direções diferentes;
+- a posição em relação ao cruzamento. Com os semáforos do OpenStreetMap (`highway=traffic_signals`), o servidor podia associar cada comunicação ao semáforo mais próximo na direção para onde a pessoa olha, e juntar por semáforo em vez de por distância.
+
+A regra passava a ser «mesma categoria, até 30 m e direção parecida», por exemplo com menos de 45° de diferença. A fotografia continua a aparecer nas candidatas, por isso, quando a direção não chega, o cidadão ainda pode escolher «É outra».
+
+**O contador `comunicacoes` e a urgência.** O contador não mede a urgência. Mede quantas identidades diferentes comunicaram a ocorrência, e isso depende sobretudo de quantas pessoas passam lá com a aplicação. Distorções:
+
+- trânsito: um buraco pequeno numa avenida junta muitas comunicações, e um buraco perigoso numa rua isolada fica com 1;
+- tempo: uma ocorrência aberta há semanas acumula mais do que uma recente e grave;
+- identificadores anónimos falsos: o `X-Cidadao` é um UUID escolhido pelo cliente. Nos testes usámos três UUIDs inventados (`A`, `B` e `C`) e o servidor aceitou-os todos. Com um ciclo de `curl` com UUIDs novos, uma pessoa sobe o contador quanto quiser. Apagar os dados do browser também dá um UUID novo;
+- o contrário: a mesma pessoa conta duas vezes se comunicar uma vez sem conta e outra com conta (ver a regra das pendentes).
+
+Para mitigar:
+
+- ordenar por uma combinação e não só pelo contador: categoria, idade da ocorrência e comunicações recentes (por exemplo, nos últimos 7 dias);
+- comparar o contador com o que é normal naquela zona;
+- limitar o número de identificadores novos por endereço IP e por hora;
+- dar menos peso a identificadores novos e a comunicações sem fotografia;
+- deixar a decisão final a quem faz a triagem.
+
+Com OAuth, criar identidades passa a custar mais. Cada conta conta uma vez em qualquer dispositivo: no cenário (j), o contador subiu uma só vez com a mesma conta em dois browsers. Não resolve tudo, porque criar contas do GitHub é gratuito e a comunicação anónima continua aceite. Mas permite dar mais peso às comunicações com conta e limitar por conta.
+
+**Chaves de idempotência em memória.** Com as chaves só em memória, um reinício apagava-as, mas não apagava o que a primeira tentativa já tinha gravado (a ocorrência ou o reforço). A segunda tentativa chegava com uma chave que o servidor já não conhecia e era tratada como um pedido novo:
+
+- normalmente o contador não subia outra vez. O servidor encontrava a ocorrência com o cidadão já em `cidadaos` e respondia `ja-comunicada`. Mas o cliente recebia uma resposta diferente da primeira (`200 ja-comunicada` em vez de `201 criada`), e a mesma chave com outro corpo já não dava `409`;
+- se a ocorrência fosse resolvida entre as duas tentativas, a repetição de uma criação criava uma ocorrência nova, e a de um reforço dava `410`, embora a primeira tentativa tivesse corrido bem.
+
+Com a coleção `ChaveIdempotencia`, a chave fica no MongoDB junto com a resposta, por isso sobrevive a reinícios. No critério 5 do sprint E2-03 e nos T1 a T7 desta versão, depois de reiniciar o servidor, a repetição respondeu `Idempotent-Replayed: true`. O índice TTL apaga cada chave 24 horas depois de criada. O MongoDB verifica de 60 em 60 segundos, por isso pode demorar até mais um minuto.
+
+Se a segunda tentativa chegar depois de a chave expirar, acontece o mesmo que depois de um reinício: o pedido é tratado como novo. Normalmente dá `ja-comunicada` e o contador não sobe; se a ocorrência entretanto foi resolvida, dá os casos acima. Só acontece se o telemóvel ficar mais de 24 horas sem rede logo a seguir a uma resposta perdida. Para reduzir o risco, podia aumentar-se o TTL, à custa de mais espaço na coleção.
+
+**Dados pessoais e RGPD.** O Reporta recolhe:
+
+- fotografias, que podem mostrar caras, matrículas ou o interior de casas. O JPEG original do telemóvel teria metadados EXIF com o GPS e o modelo do telemóvel. A redução no `canvas` gera um JPEG novo, sem esses metadados;
+- a localização e a hora de cada comunicação. Juntas com o mesmo identificador, mostram por onde a pessoa anda e a que horas;
+- o UUID do `X-Cidadao`. É um pseudónimo, mas continua a ser um dado pessoal, porque liga todas as comunicações do mesmo dispositivo;
+- com OAuth, o identificador e o nome da conta do GitHub, que identificam diretamente a pessoa;
+- o endereço IP, nos registos do servidor;
+- no dispositivo, o IndexedDB guarda as fotografias, as localizações e o histórico, que ficam depois de «Sair».
+
+O RGPD exigiria:
+
+- **Base legal e informação (art. 6.º e 13.º).** O município trata os dados para uma tarefa de interesse público. A aplicação tem de dizer, antes da primeira comunicação, que dados recolhe, para quê, durante quanto tempo e como se exercem os direitos.
+- **Minimização (art. 5.º).** Já não guardamos o token do GitHub, não pedimos `scope`, guardamos só o `id` e o nome, e a lista `cidadaos` nunca sai nas respostas (o `toJSON` só devolve os campos do contrato). Falta desfocar caras e matrículas antes de mostrar a fotografia a outros cidadãos (hoje aparece nas candidatas), ou mostrá-la só aos técnicos.
+- **Conservação limitada.** As chaves já expiram ao fim de 24 h. Faltaria apagar as fotografias e a lista de cidadãos algum tempo depois de a ocorrência ser resolvida.
+- **Direitos dos titulares (art. 15.º a 17.º).** Cada pessoa deve poder ver e apagar as suas comunicações e tirar a sua conta da lista `cidadaos`. No dispositivo, deve haver uma opção para apagar os dados locais, útil num telemóvel partilhado.
+- **Segurança (art. 32.º).** HTTPS fora de `localhost`, cookies `Secure` e `HttpOnly` (já temos), acesso restrito à base de dados e uma autenticação de administração melhor do que um token fixo.
+- **Avaliação de impacto (art. 35.º)**, por se tratarem localizações e imagens do espaço público em grande escala.
+- **Contratos com os subcontratantes**, como o alojamento da base de dados e o GitHub, incluindo as transferências para fora da UE.
+
+## Arranque do zero
+
+É preciso o Git, o Node.js 20.6 ou mais recente (usámos o 24; o `--env-file` e o `fetch` vêm do próprio Node) e uma base de dados MongoDB.
+
+**1. Base de dados MongoDB.** Uma de duas:
+
+- **Local, no Windows:** `winget install --id MongoDB.Server -e`. Fica instalado como serviço do Windows («MongoDB Server (MongoDB)»), que arranca sozinho com o computador e fica à escuta em `127.0.0.1:27017`. Em `MONGODB_URI` fica o valor do `.env.exemplo`, `mongodb://127.0.0.1:27017/reporta`.
+- **Alojada, no MongoDB Atlas (gratuito):**
+  1. criar um cluster M0;
+  2. em Database Access, criar um utilizador com palavra-passe;
+  3. em Network Access, autorizar o IP do computador;
+  4. em Connect → Drivers, copiar o endereço e acrescentar o nome da base: `MONGODB_URI=mongodb+srv://<utilizador>:<palavra-passe>@<cluster>.mongodb.net/reporta`.
+
+A base e as coleções são criadas pelo servidor na primeira escrita.
+
+**2. Configuração.** No PowerShell, a partir da raiz do repositório:
 
 ```powershell
 cd servidor
 if (-not (Test-Path .env)) { Copy-Item .env.exemplo .env }
+```
+
+No `.env`:
+
+- `ADMIN_TOKEN`: um segredo qualquer, usado no `PATCH` de administração;
+- `MONGODB_URI`: o do passo 1;
+- `SESSAO_SEGREDO`: o valor do comando indicado no próprio `.env.exemplo`;
+- `OAUTH_CLIENT_ID` e `OAUTH_CLIENT_SECRET`: só para entrar com o GitHub (ver «4.6 · Fornecedor e configuração»). Sem eles, a aplicação funciona sem conta;
+- `SIMULAR_PERDA_RESPOSTA` e `SIMULAR_503` ficam a `0`.
+
+O `.env` não vai para o repositório (está no `.gitignore`).
+
+**3. Instalar e arrancar.**
+
+```powershell
 npm.cmd install
 node --env-file=.env servidor.js
+```
+
+Resultado:
+
+```text
+Ligação ao MongoDB estabelecida.
+Reporta disponível em http://localhost:3000/
+```
+
+A aplicação abre em `http://localhost:3000`.
+
+**4. Confirmar com o T1.** No Git Bash, com o servidor ligado e a base vazia:
+
+```bash
+curl -si -X POST http://localhost:3000/v1/ocorrencias -H 'Content-Type: application/json' -H "X-Cidadao: 11111111-1111-4111-8111-111111111111" -H "Idempotency-Key: bbbbbbbb-0000-4000-8000-000000000001" -d '{"categoria":"buraco","descricao":"Buraco fundo na faixa da direita","localizacao":{"lat":40.2810,"lng":-7.5040,"precisao":6}}'
+```
+
+Deve responder `201 Created`, com `Location: /v1/ocorrencias/1` e `"resultado":"criada"`.
+
+## Entrega
+
+**Vídeo.** Até 3 minutos, com os cenários (b), (d) e (f).
+
+> **Por fazer:** indicar aqui onde está o vídeo (ligação ou caminho no repositório).
+
+**Ensaio num clone limpo.** No PowerShell, numa pasta fora do repositório:
+
+```powershell
+git clone --branch entrega-final https://github.com/pedroms21/RuaViva.git reporta-ensaio
+cd reporta-ensaio\servidor
+Copy-Item .env.exemplo .env
+notepad .env          # preencher ADMIN_TOKEN e SESSAO_SEGREDO
+npm.cmd install
+$env:MONGODB_URI = 'mongodb://127.0.0.1:27017/reporta-ensaio'
+node --env-file=.env servidor.js
+```
+
+O `MONGODB_URI` definido no terminal ganha ao do `.env`. Assim o T1 corre numa base vazia e dá o id 1. Depois, correr o T1 do passo 4 de «Arranque do zero».
+
+**Tag.** No commit a entregar:
+
+```bash
+git tag entrega-final
+git push origin entrega-final
 ```
