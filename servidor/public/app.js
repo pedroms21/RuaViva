@@ -22,13 +22,25 @@ const botaoSincronizar = document.getElementById('botao-sincronizar');
 const listaMinhas = document.getElementById('lista-minhas');
 const resumoFila = document.getElementById('resumo-fila');
 const campoIdCidadao = document.getElementById('id-cidadao');
+const ligacaoEntrar = document.getElementById('ligacao-entrar');
+const nomeSessao = document.getElementById('nome-sessao');
+const botaoSair = document.getElementById('botao-sair');
+const estadoArmazenamento = document.getElementById('estado-armazenamento');
+
+const MENSAGENS_ENTRADA = {
+  recusada: 'A entrada com o GitHub foi cancelada. Pode continuar a comunicar sem conta.',
+  falhou: 'Não foi possível entrar com o GitHub. Tente de novo.',
+  indisponivel: 'A entrada com conta não está configurada neste servidor.',
+};
 
 // Com a página aberta e visível, pede-se uma sincronização de 30 em 30 s para
 // que as alterações feitas noutro lado (reforços de outros cidadãos, mudanças
 // de estado) cheguem sem recarregar.
 const INTERVALO_PULL_MS = 30 * 1000;
 
-let cidadaoAtual = null;
+let cidadaoAtual = null; // UUID do dispositivo (identidade anónima)
+let sessaoAtual = { autenticado: false };
+let pedirNovaEntrada = false;
 let categoriasAtuais = [...CATEGORIAS_OMISSAO];
 let usaPlanoB = false;
 let falhasSeguidas = 0;
@@ -40,6 +52,81 @@ function atualizarIndicadorRede() {
   } else {
     indicadorRede.textContent = '○ Sem rede (modo offline)';
   }
+}
+
+// Identidade com que se cria uma pendente nova: a conta, se houver sessão (a
+// última conhecida, guardada em meta, também serve sem rede), ou o UUID.
+function identidadeAtual() {
+  return sessaoAtual.autenticado ? sessaoAtual.conta : cidadaoAtual;
+}
+
+function descreverIdentidade(cidadao) {
+  return window.ReportaBD.eConta(cidadao) ? 'Conta GitHub' : 'Sem conta';
+}
+
+function mostrarSessao() {
+  const autenticado = sessaoAtual.autenticado;
+  ligacaoEntrar.hidden = autenticado;
+  ligacaoEntrar.textContent = pedirNovaEntrada ? 'Entrar de novo' : 'Entrar com GitHub';
+  nomeSessao.hidden = !autenticado;
+  nomeSessao.textContent = autenticado ? `Conta: ${sessaoAtual.nome}` : '';
+  botaoSair.hidden = !autenticado;
+}
+
+// Pergunta ao servidor pela sessão e guarda o resultado em meta. Sem rede (ou
+// se o pedido falhar), fica a última sessão conhecida.
+async function atualizarSessao() {
+  if (navigator.onLine) {
+    try {
+      const resposta = await fetch('/v1/sessao');
+      if (resposta.ok) {
+        await window.ReportaBD.guardarMeta('sessao', await resposta.json());
+      }
+    } catch (_) {
+      // sem resposta: mantém-se a sessão guardada
+    }
+  }
+  sessaoAtual = await window.ReportaBD.lerSessao();
+  if (sessaoAtual.autenticado) pedirNovaEntrada = false;
+  mostrarSessao();
+}
+
+// Sair apaga o cookie de sessão no servidor. As pendentes e o histórico ficam:
+// as pendentes da conta esperam que o cidadão volte a entrar.
+async function sair() {
+  try {
+    const resposta = await fetch('/v1/sessao', { method: 'DELETE' });
+    if (resposta.status !== 204) throw new Error(`HTTP ${resposta.status}`);
+  } catch (_) {
+    estadoApp.textContent = 'Sem ligação ao servidor não é possível sair. Tente de novo com rede.';
+    return;
+  }
+  await window.ReportaBD.guardarMeta('sessao', { autenticado: false });
+  sessaoAtual = { autenticado: false };
+  mostrarSessao();
+  estadoApp.textContent = 'Saiu da conta. As comunicações por enviar e o histórico continuam neste dispositivo.';
+  await renderizarMinhasComunicacoes();
+}
+
+// Mensagem do regresso do GitHub (?entrada=...), que depois sai do endereço.
+function mostrarMotivoEntrada() {
+  const motivo = new URLSearchParams(window.location.search).get('entrada');
+  if (!motivo) return;
+  estadoApp.textContent = MENSAGENS_ENTRADA[motivo] || MENSAGENS_ENTRADA.falhou;
+  window.history.replaceState(null, '', '/');
+}
+
+// Pede ao browser que não apague o IndexedDB e a cache quando falta espaço.
+async function pedirArmazenamentoPersistente() {
+  if (!navigator.storage || !navigator.storage.persist) {
+    estadoArmazenamento.textContent = 'sem suporte para armazenamento persistente';
+    return;
+  }
+  const persistente = (await navigator.storage.persisted()) || (await navigator.storage.persist());
+  console.info(`[Armazenamento] navigator.storage.persist(): ${persistente}`);
+  estadoArmazenamento.textContent = persistente
+    ? 'persistente (o browser não o apaga sozinho)'
+    : 'não persistente (o browser pode apagá-lo se faltar espaço)';
 }
 
 function traduzirEstadoOcorrencia(estado) {
@@ -130,9 +217,11 @@ async function carregarCategorias() {
 async function renderizarMinhasComunicacoes() {
   if (!cidadaoAtual) return;
 
+  // Tudo o que foi comunicado neste dispositivo, sem conta e com conta: sair
+  // não apaga as pendentes nem o histórico.
   const [pendentes, minhas, ocorrencias] = await Promise.all([
-    window.ReportaBD.lerPendentesDe(cidadaoAtual),
-    window.ReportaBD.lerMinhasDe(cidadaoAtual),
+    window.ReportaBD.lerPendentes(),
+    window.ReportaBD.lerMinhas(),
     window.ReportaBD.lerOcorrencias(),
   ]);
 
@@ -172,7 +261,7 @@ async function renderizarMinhasComunicacoes() {
 
     const catSpan = document.createElement('span');
     catSpan.className = 'item-meta';
-    catSpan.textContent = nomeCategoria(p.categoria);
+    catSpan.textContent = `${nomeCategoria(p.categoria)} · ${descreverIdentidade(p.cidadao)}`;
     topo.appendChild(catSpan);
     li.appendChild(topo);
 
@@ -203,7 +292,7 @@ async function renderizarMinhasComunicacoes() {
             fotografia: p.fotografia || null,
             recusadas: [p.ocorrenciaId],
           },
-          cidadaoAtual,
+          p.cidadao, // a nova pendente mantém a identidade da original
         );
         await renderizarMinhasComunicacoes();
         await pedirSync();
@@ -253,7 +342,7 @@ async function renderizarMinhasComunicacoes() {
 
       const meta = document.createElement('div');
       meta.className = 'item-meta';
-      meta.textContent = `${nomeCategoria(oc.categoria)} · Atualizada em ${new Date(oc.atualizadaEm).toLocaleString('pt-PT')}`;
+      meta.textContent = `${nomeCategoria(oc.categoria)} · ${descreverIdentidade(m.cidadao)} · Atualizada em ${new Date(oc.atualizadaEm).toLocaleString('pt-PT')}`;
       li.appendChild(meta);
     }
 
@@ -281,6 +370,19 @@ async function iniciar() {
           `Sincronizado: ${dados.criadas} criada(s), ${dados.reforcadas} reforçada(s), ` +
           `${dados.recebidas} atualização(ões) recebida(s).`;
         await renderizarMinhasComunicacoes();
+      } else if (dados.tipo === 'sessao-expirada') {
+        // Não é uma falha: não há backoff. As pendentes da conta esperam por
+        // uma nova entrada; depois dela, o arranque da página pede o sync.
+        falhasSeguidas = 0;
+        if (temporizadorBackoff) {
+          clearTimeout(temporizadorBackoff);
+          temporizadorBackoff = null;
+        }
+        pedirNovaEntrada = true;
+        await atualizarSessao();
+        estadoApp.textContent =
+          'A sessão terminou e há comunicações da conta por enviar. Entre de novo para as enviar; nada foi apagado.';
+        await renderizarMinhasComunicacoes();
       } else if (dados.tipo === 'erro-sincronizacao') {
         await renderizarMinhasComunicacoes();
         agendarNovaTentativaPlanoB();
@@ -291,11 +393,13 @@ async function iniciar() {
   cidadaoAtual = await window.ReportaBD.obterCidadao();
   campoIdCidadao.textContent = cidadaoAtual;
 
+  await atualizarSessao();
+  botaoSair.addEventListener('click', sair);
   await carregarCategorias();
 
   const ctrlFormulario = inicializarFormulario({
     obterCategorias: () => categoriasAtuais,
-    obterCidadao: () => cidadaoAtual,
+    obterCidadao: () => identidadeAtual(),
     aoGravarPendente: async () => {
       estadoApp.textContent = 'Comunicação guardada localmente (Por enviar).';
       await renderizarMinhasComunicacoes();
@@ -311,9 +415,17 @@ async function iniciar() {
     enviarMensagemSw({ tipo: 'sincronizar' });
   });
 
-  window.addEventListener('online', () => {
+  window.addEventListener('online', async () => {
     atualizarIndicadorRede();
+    await atualizarSessao();
     pedirSync();
+  });
+
+  // Entrar exige ir ao GitHub: sem rede, avisa em vez de abrir uma página de erro.
+  ligacaoEntrar.addEventListener('click', (evento) => {
+    if (navigator.onLine) return;
+    evento.preventDefault();
+    estadoApp.textContent = 'Para entrar com o GitHub é preciso ligação à rede.';
   });
 
   window.addEventListener('offline', () => {
@@ -326,7 +438,11 @@ async function iniciar() {
   setInterval(pedirSyncSePossivel, INTERVALO_PULL_MS);
 
   estadoApp.textContent = 'Aplicação pronta (funciona com e sem ligação).';
+  mostrarMotivoEntrada();
+  pedirArmazenamentoPersistente();
 
+  // Também é aqui que, depois de uma nova entrada com o GitHub (o retorno
+  // recarrega a página), se pede o sync das pendentes que esperavam pela conta.
   if (navigator.onLine) {
     await pedirSync();
   }

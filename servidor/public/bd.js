@@ -158,6 +158,27 @@
     });
   }
 
+  // Todas as pendentes do dispositivo, anónimas e da conta, por ordem de idLocal.
+  function lerPendentes() {
+    return executarTransacao(['pendentes'], 'readonly', async (tx) => {
+      const lista = await pedidoParaPromise(tx.objectStore('pendentes').getAll());
+      return lista.sort((a, b) => a.idLocal - b.idLocal);
+    });
+  }
+
+  // O cidadão de uma pendente é o UUID do dispositivo (anónimo) ou uma conta
+  // no formato <fornecedor>:<id>, que nunca é um UUID.
+  function eConta(cidadao) {
+    return typeof cidadao === 'string' && cidadao.includes(':');
+  }
+
+  // Última sessão conhecida (resultado de GET /v1/sessao), para se saber, sem
+  // rede, com que identidade se cria uma nova pendente.
+  async function lerSessao() {
+    const sessao = await lerMeta('sessao');
+    return sessao && sessao.autenticado ? sessao : { autenticado: false };
+  }
+
   function registarTentativa(idLocal) {
     return executarTransacao(['pendentes'], 'readwrite', async (tx) => {
       const loja = tx.objectStore('pendentes');
@@ -246,11 +267,6 @@
     );
   }
 
-  async function lerMinhasDe(cidadao) {
-    const todas = await lerMinhas();
-    return todas.filter((m) => !m.cidadao || m.cidadao === cidadao);
-  }
-
   function guardarOcorrencias(lista) {
     return executarTransacao(['ocorrencias'], 'readwrite', async (tx) => {
       const loja = tx.objectStore('ocorrencias');
@@ -269,6 +285,9 @@
     acrescentarPendente,
     substituirPendente,
     lerPendentesDe,
+    lerPendentes,
+    eConta,
+    lerSessao,
     registarTentativa,
     marcarErro,
     removerPendente,
@@ -276,7 +295,6 @@
     aplicarAlteracoes,
     lerOcorrencias,
     lerMinhas,
-    lerMinhasDe,
     guardarOcorrencias,
   };
 })(typeof self !== 'undefined' ? self : this);

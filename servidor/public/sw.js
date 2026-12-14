@@ -1,6 +1,7 @@
 importScripts('/bd.js', '/sincronizacao.js');
 
-const CACHE_INTERFACE = 'interface-v1';
+// A versão sobe sempre que a interface muda: o activate apaga a cache anterior.
+const CACHE_INTERFACE = 'interface-v2';
 const FICHEIROS_INTERFACE = [
   '/',
   '/index.html',
@@ -44,11 +45,11 @@ self.addEventListener('fetch', (evento) => {
 
   const url = new URL(request.url);
 
-  // Pedidos à API /v1/ nunca passam pela Cache API
-  if (url.pathname.startsWith('/v1/')) {
-    evento.respondWith(fetch(request));
-    return;
-  }
+  // Pedidos à API /v1/ nunca passam pela Cache API: o service worker não
+  // intervém e o browser trata-os como sem service worker. Isto inclui as
+  // navegações da entrada com o GitHub (/v1/auth/...), com os seus
+  // redirecionamentos e cookies.
+  if (url.pathname.startsWith('/v1/')) return;
 
   // Mosaicos do mapa e recursos externos usam network-only
   if (url.origin !== self.location.origin) {

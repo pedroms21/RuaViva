@@ -36,6 +36,11 @@
           Sincronizar
         </button>
       </div>
+      <div id="area-sessao" class="area-sessao" aria-live="polite">
+        <a id="ligacao-entrar" class="botao-secundario" href="/v1/auth/github/inicio">Entrar com GitHub</a>
+        <span id="nome-sessao" class="nome-sessao" hidden></span>
+        <button type="button" id="botao-sair" class="botao-secundario" hidden>Sair</button>
+      </div>
     </header>
 
     <main class="conteudo">
@@ -110,7 +115,7 @@
             </div>
 
             <div id="contentor-mapa" class="contentor-mapa">
-              <div id="mapa" class="mapa" aria-label="Mapa para ajustar a localização"></div>
+              <div id="mapa" class="mapa" role="region" aria-label="Mapa para ajustar a localização"></div>
               <p id="aviso-mapa" class="aviso-mapa" hidden>
                 Sem ligação à rede: o mapa não está disponível, mas pode submeter com as coordenadas acima.
               </p>
@@ -144,6 +149,7 @@
 
     <footer class="rodape">
       <span>Identificador do dispositivo: <code id="id-cidadao">—</code></span>
+      <span>Armazenamento: <span id="estado-armazenamento">a verificar…</span></span>
     </footer>
   </body>
 </html>

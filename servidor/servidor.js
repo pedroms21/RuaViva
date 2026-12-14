@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const { distanciaEmMetros } = require('./geo');
 const {
   Ocorrencia,
@@ -31,6 +32,19 @@ const CATEGORIAS = [
   { codigo: 'sinalizacao', descricao: 'Sinalização danificada', raio: 20 },
   { codigo: 'outro', descricao: 'Outro problema', raio: 15 },
 ];
+
+// Autenticação OAuth 2.0 com PKCE (etapa 4.6). O servidor faz de intermediário
+// (backend for frontend): troca o código pelo token do GitHub, lê a conta e
+// cria a sua própria sessão. O token do GitHub nunca sai do servidor.
+const FORNECEDOR = 'github';
+const URL_AUTORIZACAO = 'https://github.com/login/oauth/authorize';
+const URL_TOKEN = 'https://github.com/login/oauth/access_token';
+const URL_CONTA = 'https://api.github.com/user';
+const COOKIE_OAUTH = 'oauth';
+const COOKIE_SESSAO = 'sessao';
+const DURACAO_OAUTH_MS = 10 * 60 * 1000;
+const DURACAO_SESSAO_S = (Number(process.env.SESSAO_MINUTOS) || 7 * 24 * 60) * 60;
+const OPCOES_COOKIE = { httpOnly: true, secure: true, sameSite: 'lax' };
 
 // ---------------------------------------------------------------------------
 // Simulação de falhas (desligada por omissão)
@@ -227,7 +241,50 @@ function reforcarAtomico(id, cidadao) {
 // Identificação
 // ---------------------------------------------------------------------------
 
+// O Express não lê cookies sem o cookie-parser, que não é uma dependência
+// admitida: o cabeçalho Cookie é lido aqui ("nome=valor; nome=valor").
+function lerCookies(pedido) {
+  const cookies = {};
+  for (const parte of (pedido.get('Cookie') || '').split(';')) {
+    const separador = parte.indexOf('=');
+    if (separador <= 0) continue;
+    try {
+      cookies[parte.slice(0, separador).trim()] = decodeURIComponent(parte.slice(separador + 1).trim());
+    } catch {
+      // valor mal codificado: o cookie é ignorado
+    }
+  }
+  return cookies;
+}
+
+// Estado da sessão: 'ausente' (sem cookie), 'invalida' (assinatura errada ou
+// expirada) ou 'valida', com a conta no formato <fornecedor>:<id>.
+function lerSessao(pedido) {
+  const token = lerCookies(pedido)[COOKIE_SESSAO];
+  if (!token) return { estado: 'ausente' };
+  try {
+    const dados = jwt.verify(token, process.env.SESSAO_SEGREDO, { algorithms: ['HS256'] });
+    if (typeof dados.sub !== 'string' || !dados.sub.startsWith(`${FORNECEDOR}:`)) {
+      return { estado: 'invalida' };
+    }
+    return { estado: 'valida', conta: dados.sub, fornecedor: dados.fornecedor, nome: dados.nome };
+  } catch {
+    return { estado: 'invalida' };
+  }
+}
+
+// Ordem: sessão válida → conta; sem cookie de sessão → X-Cidadao; sessão
+// inválida ou expirada → 401 (o cliente pede ao cidadão para entrar de novo).
 function exigirCidadao(pedido, resposta, seguinte) {
+  const sessao = lerSessao(pedido);
+  if (sessao.estado === 'valida') {
+    pedido.cidadao = sessao.conta;
+    return seguinte();
+  }
+  if (sessao.estado === 'invalida') {
+    return enviarErro(resposta, 401, 'SESSAO_INVALIDA', 'A sessão expirou ou não é válida. Entre de novo.');
+  }
+
   const cidadao = pedido.get('X-Cidadao');
   if (!cidadao || !FORMATO_UUID.test(cidadao)) {
     return enviarErro(resposta, 401, 'CIDADAO_EM_FALTA', 'O cabeçalho X-Cidadao está ausente ou não é um UUID válido.');
@@ -242,6 +299,75 @@ function exigirAdministrador(pedido, resposta, seguinte) {
     return enviarErro(resposta, 403, 'TOKEN_ADMIN_INVALIDO', 'O token de administração está ausente ou é inválido.');
   }
   seguinte();
+}
+
+// ---------------------------------------------------------------------------
+// Entrada com o GitHub: Authorization Code com PKCE, e sessão própria
+// ---------------------------------------------------------------------------
+
+function oauthConfigurado() {
+  return Boolean(process.env.OAUTH_CLIENT_ID && process.env.OAUTH_CLIENT_SECRET
+    && process.env.OAUTH_URL_RETORNO && process.env.SESSAO_SEGREDO);
+}
+
+// Volta à aplicação com o motivo numa query (?entrada=...), que a página mostra.
+function voltarAAplicacao(resposta, motivo) {
+  resposta.set('Cache-Control', 'no-store').redirect(302, `/?entrada=${motivo}`);
+}
+
+function textosIguais(a, b) {
+  const bytesA = Buffer.from(String(a));
+  const bytesB = Buffer.from(String(b));
+  return bytesA.length === bytesB.length && crypto.timingSafeEqual(bytesA, bytesB);
+}
+
+// Troca o código pelo token (com o code_verifier) e lê o identificador da conta.
+// O token só existe dentro desta função: não é guardado nem enviado ao cliente.
+async function obterContaDoFornecedor(codigo, codeVerifier) {
+  const respostaToken = await fetch(URL_TOKEN, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: process.env.OAUTH_CLIENT_ID,
+      client_secret: process.env.OAUTH_CLIENT_SECRET,
+      code: codigo,
+      redirect_uri: process.env.OAUTH_URL_RETORNO,
+      code_verifier: codeVerifier,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const token = await respostaToken.json();
+  if (!respostaToken.ok || !token.access_token) {
+    throw new Error(token.error_description || token.error || `token: HTTP ${respostaToken.status}`);
+  }
+
+  const respostaConta = await fetch(URL_CONTA, {
+    headers: {
+      Authorization: `Bearer ${token.access_token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Reporta',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!respostaConta.ok) throw new Error(`conta: HTTP ${respostaConta.status}`);
+  const conta = await respostaConta.json();
+  if (!Number.isInteger(conta.id)) throw new Error('a resposta não tem o identificador da conta');
+  return { conta: `${FORNECEDOR}:${conta.id}`, nome: conta.name || conta.login };
+}
+
+// A sessão é um JWT assinado com SESSAO_SEGREDO: tem a conta (sub), o nome e a
+// expiração (exp), e nunca o token do fornecedor.
+function criarSessao(resposta, { conta, nome }) {
+  const token = jwt.sign(
+    { sub: conta, fornecedor: FORNECEDOR, nome },
+    process.env.SESSAO_SEGREDO,
+    { algorithm: 'HS256', expiresIn: DURACAO_SESSAO_S },
+  );
+  resposta.cookie(COOKIE_SESSAO, token, { ...OPCOES_COOKIE, path: '/', maxAge: DURACAO_SESSAO_S * 1000 });
+}
+
+function apagarSessao(resposta) {
+  resposta.clearCookie(COOKIE_SESSAO, { ...OPCOES_COOKIE, path: '/' });
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +654,72 @@ app.patch('/v1/admin/ocorrencias/:id', exigirAdministrador, async (pedido, respo
   }
 
   resposta.set('Cache-Control', 'no-store').json(ocorrencia);
+});
+
+// ① A página navega para aqui. Geram-se o state e o code_verifier, que ficam num
+// cookie HttpOnly de 10 minutos só visível em /v1/auth, e o browser segue para o
+// GitHub com o code_challenge = BASE64URL(SHA-256(code_verifier)). Sem scope, o
+// GitHub só dá acesso aos dados públicos da conta, que é o mínimo necessário.
+app.get(`/v1/auth/${FORNECEDOR}/inicio`, (_pedido, resposta) => {
+  if (!oauthConfigurado()) return voltarAAplicacao(resposta, 'indisponivel');
+
+  const state = crypto.randomBytes(16).toString('base64url');
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  resposta.cookie(COOKIE_OAUTH, `${state}.${codeVerifier}`, {
+    ...OPCOES_COOKIE,
+    path: '/v1/auth',
+    maxAge: DURACAO_OAUTH_MS,
+  });
+
+  const destino = new URL(URL_AUTORIZACAO);
+  destino.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: process.env.OAUTH_CLIENT_ID,
+    redirect_uri: process.env.OAUTH_URL_RETORNO,
+    state,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+  }).toString();
+  resposta.set('Cache-Control', 'no-store').redirect(302, destino.href);
+});
+
+// ② O GitHub devolve o browser para aqui com ?code&state (ou ?error=...).
+app.get(`/v1/auth/${FORNECEDOR}/retorno`, async (pedido, resposta) => {
+  // O cookie temporário é apagado em qualquer caso: só serve para uma tentativa.
+  const [stateGuardado, codeVerifier] = (lerCookies(pedido)[COOKIE_OAUTH] || '').split('.');
+  resposta.clearCookie(COOKIE_OAUTH, { ...OPCOES_COOKIE, path: '/v1/auth' });
+
+  const { state, code, error } = pedido.query;
+  if (!stateGuardado || !codeVerifier || typeof state !== 'string' || !textosIguais(state, stateGuardado)) {
+    return enviarErro(resposta, 400, 'STATE_INVALIDO', 'O pedido de entrada não é válido ou expirou. Volte a entrar a partir da aplicação.');
+  }
+  if (error) return voltarAAplicacao(resposta, error === 'access_denied' ? 'recusada' : 'falhou');
+  if (typeof code !== 'string' || code === '') return voltarAAplicacao(resposta, 'falhou');
+
+  try {
+    criarSessao(resposta, await obterContaDoFornecedor(code, codeVerifier));
+  } catch (erro) {
+    console.error(`Entrada com ${FORNECEDOR} falhou: ${erro.message}`);
+    return voltarAAplicacao(resposta, 'falhou');
+  }
+  resposta.set('Cache-Control', 'no-store').redirect(302, '/');
+});
+
+app.get('/v1/sessao', (pedido, resposta) => {
+  const sessao = lerSessao(pedido);
+  resposta.set('Cache-Control', 'no-store');
+  if (sessao.estado !== 'valida') {
+    if (sessao.estado === 'invalida') apagarSessao(resposta);
+    return resposta.json({ autenticado: false });
+  }
+  resposta.json({ autenticado: true, fornecedor: sessao.fornecedor, nome: sessao.nome, conta: sessao.conta });
+});
+
+// Sair só apaga o cookie: as pendentes e o histórico ficam no dispositivo.
+app.delete('/v1/sessao', (_pedido, resposta) => {
+  apagarSessao(resposta);
+  resposta.set('Cache-Control', 'no-store').status(204).end();
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
